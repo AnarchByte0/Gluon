@@ -2,6 +2,7 @@ package dev.gluon.opt.mixin;
 
 import dev.gluon.opt.GluonRuntime;
 import dev.gluon.opt.nativeapi.GluonNative;
+import dev.gluon.opt.section.GluonBitStorageDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 import net.minecraft.util.BitStorage;
 import net.minecraft.util.SimpleBitStorage;
@@ -78,6 +79,8 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
     @Unique
     private volatile long gluonHandle = 0L;
     @Unique
+    private volatile boolean gluonCowShared = false;
+    @Unique
     private volatile long gluonLastAccessMs = System.currentTimeMillis();
     @Unique
     private int gluonBits = 0;
@@ -131,6 +134,7 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
                 runtime.sweeper().untrackCompressed(handle);
                 api.freeSection(handle);
                 this.gluonHandle = 0L;
+                this.gluonCowShared = false;
                 runtime.sweeper().register(this);
             } catch (Throwable t) {
                 runtime.stats().recordSectionFallback();
@@ -255,29 +259,99 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
         gluonEnsureDecompressed();
     }
 
+    @Unique
+    private void gluonEnsureMutable() {
+        if (!this.gluonCowShared || !GLUON_REFLECT_OK) {
+            return;
+        }
+        synchronized (this) {
+            if (!this.gluonCowShared) {
+                return;
+            }
+            try {
+                Object cur = GLUON_DATA_FIELD.get(this);
+                if (cur != null && GLUON_DATA_STORAGE_FIELD.get(cur) instanceof SimpleBitStorage sbs) {
+                    Object cfg = GLUON_DATA_CONFIG_FIELD.get(cur);
+                    Object palette = GLUON_DATA_PALETTE_FIELD.get(cur);
+                    SimpleBitStorage cloned = new SimpleBitStorage(sbs.getBits(), sbs.getSize(), sbs.getRaw().clone());
+                    Object nextData = GLUON_DATA_CTOR.newInstance(cfg, cloned, palette);
+                    GLUON_DATA_FIELD.set(this, nextData);
+                }
+                this.gluonCowShared = false;
+            } catch (Throwable t) {
+                GluonRuntime.get().stats().recordSectionFallback();
+                this.gluonCowShared = false;
+            }
+        }
+    }
+
+    @Unique
+    private void gluonTryInternStorage() {
+        if (!GLUON_REFLECT_OK || !GluonRuntime.get().config().cowDedupEnabled || this.gluonHandle != 0L) {
+            return;
+        }
+        synchronized (this) {
+            if (this.gluonHandle != 0L) {
+                return;
+            }
+            try {
+                Object cur = GLUON_DATA_FIELD.get(this);
+                if (cur == null || !(GLUON_DATA_STORAGE_FIELD.get(cur) instanceof SimpleBitStorage sbs)) {
+                    return;
+                }
+                long[] raw = sbs.getRaw();
+                if (raw.length < GluonRuntime.get().config().sectionMinLongs) {
+                    return;
+                }
+                long[] canonical = GluonBitStorageDedup.intern(raw);
+                if (canonical != raw) {
+                    Object cfg = GLUON_DATA_CONFIG_FIELD.get(cur);
+                    Object palette = GLUON_DATA_PALETTE_FIELD.get(cur);
+                    SimpleBitStorage shared = new SimpleBitStorage(sbs.getBits(), sbs.getSize(), canonical);
+                    Object nextData = GLUON_DATA_CTOR.newInstance(cfg, shared, palette);
+                    GLUON_DATA_FIELD.set(this, nextData);
+                }
+                this.gluonCowShared = true;
+            } catch (Throwable ignored) {
+                // Non-fatal: keep container unshared.
+            }
+        }
+    }
+
+    @Inject(method = "onResize(ILjava/lang/Object;)I", at = @At("HEAD"))
+    private void gluon$onResize(int bits, Object value, CallbackInfoReturnable<Integer> cir) {
+        gluonEnsureDecompressed();
+        gluonEnsureMutable();
+    }
+
     @Inject(method = "getAndSet(IIILjava/lang/Object;)Ljava/lang/Object;", at = @At("HEAD"))
     private void gluon$onGetAndSet(int x, int y, int z, Object value, CallbackInfoReturnable<?> cir) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
     }
 
     @Inject(method = "getAndSetUnchecked(IIILjava/lang/Object;)Ljava/lang/Object;", at = @At("HEAD"))
     private void gluon$onGetAndSetUnchecked(int x, int y, int z, Object value, CallbackInfoReturnable<?> cir) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
     }
 
     @Inject(method = "set(IIILjava/lang/Object;)V", at = @At("HEAD"))
     private void gluon$onSet(int x, int y, int z, Object value, CallbackInfo ci) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
     }
 
     @Inject(method = "setUnchecked(IIILjava/lang/Object;)V", at = @At("HEAD"))
     private void gluon$onSetUnchecked(int x, int y, int z, Object value, CallbackInfo ci) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
     }
 
     @Inject(method = "fillUnchecked(IIIIIILjava/lang/Object;)V", at = @At("HEAD"))
     private void gluon$onFillUnchecked(int x0, int y0, int z0, int x1, int y1, int z1, Object value, CallbackInfo ci) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
     }
 
     @Inject(method = "getAll(Ljava/util/function/Consumer;)V", at = @At("HEAD"))
@@ -288,11 +362,22 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
     @Inject(method = "read(Lnet/minecraft/network/FriendlyByteBuf;)V", at = @At("HEAD"))
     private void gluon$onRead(CallbackInfo ci) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
+    }
+
+    @Inject(method = "read(Lnet/minecraft/network/FriendlyByteBuf;)V", at = @At("RETURN"))
+    private void gluon$afterRead(CallbackInfo ci) {
+        gluonTryInternStorage();
     }
 
     @Inject(method = "write(Lnet/minecraft/network/FriendlyByteBuf;)V", at = @At("HEAD"))
     private void gluon$onWrite(CallbackInfo ci) {
         gluonEnsureDecompressed();
+    }
+
+    @Inject(method = "write(Lnet/minecraft/network/FriendlyByteBuf;)V", at = @At("RETURN"))
+    private void gluon$afterWrite(CallbackInfo ci) {
+        gluonTryInternStorage();
     }
 
     @Inject(method = "pack(Lnet/minecraft/world/level/chunk/Strategy;)Lnet/minecraft/world/level/chunk/PalettedContainerRO$PackedData;", at = @At("HEAD"))

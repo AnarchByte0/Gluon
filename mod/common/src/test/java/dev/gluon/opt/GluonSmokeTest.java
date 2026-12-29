@@ -5,6 +5,7 @@ import dev.gluon.opt.config.GluonConfig;
 import dev.gluon.opt.io.GluonZlibOutputStream;
 import dev.gluon.opt.nativeapi.GluonNative;
 import dev.gluon.opt.nativeapi.MemorySegmentDataInput;
+import dev.gluon.opt.section.GluonBitStorageDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 
 import java.io.ByteArrayInputStream;
@@ -35,6 +36,9 @@ public final class GluonSmokeTest {
 
         // 1. Mod compatibility auto-detection unit checks.
         testCompatDetector();
+
+        // 1b. Copy-on-Write BitStorage deduplication check.
+        testBitStorageCowDedup();
 
         // 2. Silent Java fallback when native library is missing.
         Path emptyDir = Files.createTempDirectory("gluon-fallback-test");
@@ -237,6 +241,21 @@ public final class GluonSmokeTest {
             throw new AssertionError("Direct AES-128-CFB8 roundtrip mismatch");
         }
         System.out.println("[ok] zero-copy direct ByteBuffer zlib-rs (" + payload.length + " -> " + compLen + ") + AES-128-CFB8");
+    }
+
+    private static void testBitStorageCowDedup() {
+        GluonBitStorageDedup.clear();
+        long[] a = {1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L};
+        long[] b = a.clone();
+        long[] c = {1L, 2L, 3L, 4L, 5L, 6L, 7L, 99L};
+        long[] ra = GluonBitStorageDedup.intern(a);
+        long[] rb = GluonBitStorageDedup.intern(b);
+        long[] rc = GluonBitStorageDedup.intern(c);
+        if (ra != a || rb != a || rc == a || GluonBitStorageDedup.dedupHits() != 1) {
+            throw new AssertionError("CoW BitStorage dedup check failed (hits=" + GluonBitStorageDedup.dedupHits() + ")");
+        }
+        GluonBitStorageDedup.clear();
+        System.out.println("[ok] CoW BitStorage deduplication");
     }
 
     private static void testCompatDetector() {

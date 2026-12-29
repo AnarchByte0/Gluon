@@ -1,6 +1,8 @@
 target/
 mod/build/
 .cache/
+__pycache__/
+*.pyc
 *.part
 .gradle/
 .idea/

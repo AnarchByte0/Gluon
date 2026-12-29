@@ -284,7 +284,10 @@ def main() -> None:
     shutil.copytree(vanilla_dir / "world", gluon_dir / "world")
     mods_dir = gluon_dir / "mods"
     mods_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(REPO / "mod" / "build" / "libs" / "gluon-0.1.0+mc26.4.1.jar", mods_dir)
+    gluon_jars = sorted((REPO / "mod" / "build" / "libs").glob("gluon-*.jar"))
+    if not gluon_jars:
+        raise RuntimeError("No gluon-*.jar found in mod/build/libs")
+    shutil.copy2(gluon_jars[-1], mods_dir)
     shutil.copy2(CACHE / "fabric" / "fabric-api-0.170.1+26.4.1.jar", mods_dir)
 
     # Run 4: Fabric 26.4.1 + Gluon 0.1.0 (warm load + sweep + cold promotion verification)

@@ -305,6 +305,7 @@ def main() -> None:
         "dev/gluon/opt/io/GluonZlibOutputStream.class",
         "dev/gluon/opt/nativeapi/GluonNative.class",
         "dev/gluon/opt/nativeapi/MemorySegmentDataInput.class",
+        "dev/gluon/opt/section/GluonBitStorageDedup.class",
         "dev/gluon/opt/section/GluonSectionSweeper.class",
         "dev/gluon/opt/net/GluonCipherRegistry.class",
         "dev/gluon/opt/mixin/RegionFileStorageMixin.class",
