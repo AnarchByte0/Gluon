@@ -1,0 +1,70 @@
+package dev.gluon.opt.stats;
+
+import dev.gluon.opt.nativeapi.GluonNative;
+
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Tracks Java-side fallback counts and formats the {@code /gluonstats} report.
+ */
+public final class GluonStats {
+    private final AtomicLong nativeInitFallbacks = new AtomicLong();
+    private final AtomicLong anvilFallbacks = new AtomicLong();
+    private final AtomicLong sectionFallbacks = new AtomicLong();
+    private final AtomicLong netFallbacks = new AtomicLong();
+
+    public void recordNativeInitFallback() {
+        nativeInitFallbacks.incrementAndGet();
+    }
+
+    public void recordAnvilFallback() {
+        anvilFallbacks.incrementAndGet();
+    }
+
+    public void recordSectionFallback() {
+        sectionFallbacks.incrementAndGet();
+    }
+
+    public void recordNetFallback() {
+        netFallbacks.incrementAndGet();
+    }
+
+    public long totalFallbacks() {
+        return nativeInitFallbacks.get()
+                + anvilFallbacks.get()
+                + sectionFallbacks.get()
+                + netFallbacks.get();
+    }
+
+    public String formatReport(
+            boolean nativeActive,
+            String fallbackReason,
+            GluonNative.StatsSnapshot snap,
+            double heapRatio,
+            String pressureLabel
+    ) {
+        String mode = nativeActive ? "NATIVE (Rust FFM)" : "JAVA FALLBACK (" + fallbackReason + ")";
+        return String.format(
+                Locale.ROOT,
+                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx) | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
+                mode,
+                snap.offHeapMb(),
+                snap.storedSections(),
+                snap.coldSections(),
+                snap.compressionRatio(),
+                heapRatio * 100.0,
+                pressureLabel,
+                snap.ioReadOps(),
+                snap.avgIoMs(),
+                snap.cpuThreads(),
+                snap.ioThreads(),
+                snap.activeCiphers(),
+                totalFallbacks(),
+                nativeInitFallbacks.get(),
+                anvilFallbacks.get(),
+                sectionFallbacks.get(),
+                netFallbacks.get()
+        );
+    }
+}

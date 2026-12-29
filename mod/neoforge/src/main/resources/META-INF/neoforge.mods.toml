@@ -1,0 +1,19 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT OR Apache-2.0"
+
+[[mods]]
+modId = "gluon"
+version = "0.1.0+mc26.4.1"
+displayName = "Gluon"
+description = '''Cross-loader Rust FFM optimization mod for Minecraft 26.4.1+ (RAM/heap savings, async .mca/NBT I/O, off-heap LZ4 sections).'''
+
+[[dependencies.gluon]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.4.1,26.5)"
+ordering = "NONE"
+side = "BOTH"
+
+[[mixins]]
+config = "gluon.mixins.json"

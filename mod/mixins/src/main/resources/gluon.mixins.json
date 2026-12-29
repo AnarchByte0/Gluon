@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.gluon.opt.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "RegionFileStorageMixin",
+    "RegionFileVersionMixin",
+    "PalettedContainerMixin",
+    "DataLayerMixin",
+    "CompressionDecoderMixin",
+    "CompressionEncoderMixin",
+    "StreamCryptoUtilsMixin",
+    "CipherBaseMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

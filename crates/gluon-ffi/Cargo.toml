@@ -1,0 +1,30 @@
+[package]
+name = "gluon-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe C-ABI cdylib bridge for Gluon (Java 25 FFM API)."
+
+[lints]
+workspace = true
+
+[lib]
+name = "gluon_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["net"]
+net = ["gluon-core/net"]
+
+[dependencies]
+gluon-core = { path = "../gluon-core", default-features = false }
+parking_lot.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+mimalloc.workspace = true
+
+# `cdylib` is loaded dynamically via `dlopen()`; on Linux glibc, mimalloc's
+# default `initial-exec` static TLS model fails with
+# "cannot allocate memory in static TLS block".
+[target.'cfg(target_os = "linux")'.dependencies]
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }

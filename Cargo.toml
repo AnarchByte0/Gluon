@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/gluon-core",
+    "crates/gluon-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[workspace.dependencies]
+aes = "0.9"
+bytes = "1.10"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+mimalloc = { version = "0.1", default-features = false }
+parking_lot = "0.12"
+rayon = "1.10"
+rustc-hash = "2"
+thiserror = "2.0"
+zstd = { version = "0.13", default-features = false, features = ["zdict_builder"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"

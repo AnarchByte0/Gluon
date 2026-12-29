@@ -1,0 +1,10 @@
+target/
+mod/build/
+.cache/
+*.part
+.gradle/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

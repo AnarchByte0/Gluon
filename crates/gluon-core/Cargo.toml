@@ -1,0 +1,23 @@
+[package]
+name = "gluon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MC-version-agnostic core library for Gluon (Anvil .mca I/O, selective NBT, LZ4 off-heap section store, zlib-rs, AES-128-CFB8)."
+
+[lints]
+workspace = true
+
+[features]
+default = ["net"]
+net = ["dep:aes"]
+
+[dependencies]
+aes = { workspace = true, optional = true }
+bytes.workspace = true
+flate2.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+thiserror.workspace = true
+zstd.workspace = true
