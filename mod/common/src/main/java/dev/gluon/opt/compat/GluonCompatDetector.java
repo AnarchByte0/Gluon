@@ -85,9 +85,10 @@ public final class GluonCompatDetector {
             if (safeIsLoaded(isModLoaded, id)) {
                 detected.add(id);
                 if (id.equals("ferritecore") && cfg.autoCompatEnabled
-                        && (cfg.stripThreadingDetector || cfg.dedupBlockStateCache)) {
+                        && (cfg.stripThreadingDetector || cfg.dedupBlockStateCache || cfg.dedupClientModels)) {
                     cfg.stripThreadingDetector = false;
                     cfg.dedupBlockStateCache = false;
+                    cfg.dedupClientModels = false;
                     disabled.add("state_dedup(ferritecore)");
                 }
             }

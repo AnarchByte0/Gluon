@@ -9,6 +9,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -70,7 +71,7 @@ def get_rss_mb(pid: int) -> float:
         return 0.0
 
 
-def write_server_cfg(server_dir: pathlib.Path, port: int) -> None:
+def write_server_cfg(server_dir: pathlib.Path, port: int, view_distance: int = 12) -> None:
     server_dir.mkdir(parents=True, exist_ok=True)
     (server_dir / "eula.txt").write_text("eula=true\n", encoding="utf-8")
     (server_dir / "server.properties").write_text(
@@ -78,7 +79,7 @@ def write_server_cfg(server_dir: pathlib.Path, port: int) -> None:
             "level-name=world",
             "level-seed=123456789",
             "online-mode=false",
-            "view-distance=12",
+            f"view-distance={view_distance}",
             "simulation-distance=8",
             f"server-port={port}",
             "enable-rcon=false",
@@ -238,25 +239,39 @@ def run_server(
 
 
 def main() -> None:
+    large = "--large" in sys.argv
+    view_dist = 16 if large else 12
+    wait_s = 50 if large else 46
+    cold_wait_s = 35 if large else 15
+    cold_cmds = (
+        [
+            (1, "forceload add -160 -160 160 160"),
+            (10, "forceload add 176 -160 320 160"),
+            (18, "forceload add -160 176 160 320"),
+            (25, "forceload add 176 176 320 320"),
+        ]
+        if large
+        else [
+            (1, "forceload add -96 -96 96 96"),
+            (6, "forceload add 112 -96 208 96"),
+        ]
+    )
     vanilla_jar, fabric_jar = ensure_server_jars()
-    print(f"[jars] vanilla={vanilla_jar.name}, fabric={fabric_jar.name}")
+    print(f"[jars] vanilla={vanilla_jar.name}, fabric={fabric_jar.name}, mode={'LARGE' if large else 'STANDARD'}")
 
     vanilla_dir = BENCH_ROOT / "vanilla"
     gluon_dir = BENCH_ROOT / "gluon"
     if BENCH_ROOT.exists():
         shutil.rmtree(BENCH_ROOT)
 
-    write_server_cfg(vanilla_dir, 25591)
+    write_server_cfg(vanilla_dir, 25591, view_dist)
     # Run 1: Vanilla cold world gen + force load area
     r1 = run_server(
         "Vanilla Cold Gen",
         vanilla_dir,
         vanilla_jar,
-        wait_after_done_s=15,
-        commands_after_done=[
-            (1, "forceload add -96 -96 96 96"),
-            (6, "forceload add 112 -96 208 96"),
-        ],
+        wait_after_done_s=cold_wait_s,
+        commands_after_done=cold_cmds,
     )
     if not r1["ok"]:
         raise SystemExit(1)
@@ -266,14 +281,14 @@ def main() -> None:
         "Vanilla Warm Load",
         vanilla_dir,
         vanilla_jar,
-        wait_after_done_s=46,
+        wait_after_done_s=wait_s,
     )
     if not r2["ok"]:
         raise SystemExit(1)
 
     # Copy exact generated world to Fabric Only (no Gluon) baseline
     fabric_only_dir = BENCH_ROOT / "fabric_only"
-    write_server_cfg(fabric_only_dir, 25593)
+    write_server_cfg(fabric_only_dir, 25593, view_dist)
     shutil.copytree(vanilla_dir / "world", fabric_only_dir / "world")
     fo_mods = fabric_only_dir / "mods"
     fo_mods.mkdir(parents=True, exist_ok=True)
@@ -283,13 +298,13 @@ def main() -> None:
         "Fabric Only Warm Load",
         fabric_only_dir,
         fabric_jar,
-        wait_after_done_s=46,
+        wait_after_done_s=wait_s,
     )
     if not r_fo["ok"]:
         raise SystemExit(1)
 
     # Copy exact generated world to Fabric + Gluon dir
-    write_server_cfg(gluon_dir, 25592)
+    write_server_cfg(gluon_dir, 25592, view_dist)
     shutil.copytree(vanilla_dir / "world", gluon_dir / "world")
     mods_dir = gluon_dir / "mods"
     mods_dir.mkdir(parents=True, exist_ok=True)
@@ -299,15 +314,15 @@ def main() -> None:
     shutil.copy2(gluon_jars[-1], mods_dir)
     shutil.copy2(CACHE / "fabric" / "fabric-api-0.170.1+26.4.1.jar", mods_dir)
 
-    # Run 4: Fabric 26.4.1 + Gluon 0.1.0 (warm load + sweep + cold promotion verification)
+    # Run 4: Fabric 26.4.1 + Gluon (warm load + sweep + cold promotion verification)
     r3 = run_server(
         "Fabric+Gluon Warm Load",
         gluon_dir,
         fabric_jar,
-        wait_after_done_s=46,
+        wait_after_done_s=wait_s,
         commands_after_done=[
             (1, "gluonstats"),
-            (45, "gluonstats"),
+            (wait_s - 1, "gluonstats"),
         ],
     )
 

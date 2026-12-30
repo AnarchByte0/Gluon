@@ -6,9 +6,11 @@ import dev.gluon.opt.io.GluonZlibOutputStream;
 import dev.gluon.opt.nativeapi.GluonNative;
 import dev.gluon.opt.nativeapi.MemorySegmentDataInput;
 import dev.gluon.opt.section.GluonBitStorageDedup;
+import dev.gluon.opt.section.GluonClientDedup;
 import dev.gluon.opt.section.GluonLightDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 import dev.gluon.opt.section.GluonStateCacheDedup;
+import dev.gluon.opt.section.GluonStringDedup;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -39,10 +41,11 @@ public final class GluonSmokeTest {
         // 1. Mod compatibility auto-detection unit checks.
         testCompatDetector();
 
-        // 1b. Copy-on-Write BitStorage, Light, and BlockState cache deduplication checks.
+        // 1b. Copy-on-Write BitStorage, Light, BlockState cache, Identifier & client model dedup checks.
         testBitStorageCowDedup();
         testLightCowDedup();
         testStateCacheDedup();
+        testStringAndClientDedup();
 
         // 2. Silent Java fallback when native library is missing.
         Path emptyDir = Files.createTempDirectory("gluon-fallback-test");
@@ -312,6 +315,45 @@ public final class GluonSmokeTest {
         }
         GluonStateCacheDedup.clear();
         System.out.println("[ok] State cache & occlusion faces deduplication");
+    }
+
+    private static void testStringAndClientDedup() {
+        GluonStringDedup.clear();
+        String ns1 = new String("minecraft");
+        String ns2 = new String("minecraft");
+        String p1 = new String("stone_bricks");
+        String p2 = new String("stone_bricks");
+        if (GluonStringDedup.internNamespace(ns1) != ns1
+                || GluonStringDedup.internNamespace(ns2) != ns1
+                || GluonStringDedup.internPath(p1) != p1
+                || GluonStringDedup.internPath(p2) != p1
+                || GluonStringDedup.hits() != 2) {
+            throw new AssertionError("GluonStringDedup check failed (hits=" + GluonStringDedup.hits() + ")");
+        }
+        GluonStringDedup.clear();
+
+        GluonClientDedup.clear();
+        Object v1 = new Object();
+        Object v2 = new Object();
+        Object v3 = new Object();
+        int one = Float.floatToIntBits(1.0f);
+        int zero = Float.floatToIntBits(0.0f);
+        if (GluonClientDedup.internVec3(one, zero, zero, v1) != v1
+                || GluonClientDedup.internVec3(one, zero, zero, v2) != v1
+                || GluonClientDedup.internVec3(zero, one, zero, v3) != v3
+                || GluonClientDedup.vec3Hits() != 1) {
+            throw new AssertionError("GluonClientDedup vec3 check failed");
+        }
+        String m1 = new String("mat:stone");
+        String m2 = new String("mat:stone");
+        if (GluonClientDedup.internMaterialInfo(m1) != m1
+                || GluonClientDedup.internMaterialInfo(m2) != m1
+                || GluonClientDedup.materialHits() != 1
+                || GluonClientDedup.totalHits() != 2) {
+            throw new AssertionError("GluonClientDedup material check failed");
+        }
+        GluonClientDedup.clear();
+        System.out.println("[ok] Identifier string & client BakedQuad/MaterialInfo deduplication");
     }
 
     private static void testCompatDetector() {

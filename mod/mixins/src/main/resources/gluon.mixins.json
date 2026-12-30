@@ -4,6 +4,7 @@
   "package": "dev.gluon.opt.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "IdentifierMixin",
     "RegionFileStorageMixin",
     "RegionFileVersionMixin",
     "BlockStateBaseMixin",
@@ -13,6 +14,10 @@
     "CompressionEncoderMixin",
     "StreamCryptoUtilsMixin",
     "CipherBaseMixin"
+  ],
+  "client": [
+    "client.BakedQuadMixin",
+    "client.BakedQuadMaterialInfoMixin"
   ],
   "injectors": {
     "defaultRequire": 0
