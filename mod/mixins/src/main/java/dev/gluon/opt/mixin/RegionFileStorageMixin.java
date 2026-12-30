@@ -72,17 +72,28 @@ public abstract class RegionFileStorageMixin {
                 if (rawOpt.isPresent()) {
                     byte[] raw = rawOpt.get();
                     Optional<byte[]> glfsOpt = api.extractGlfsV2(raw);
-                    if (glfsOpt.isPresent()) {
+                    if (glfsOpt.isEmpty()) {
+                        runtime.stats().recordGlfsExtractFail();
+                    } else {
                         Optional<GluonGlfs.DecodedChunk> decoded = GluonGlfs.decode(glfsOpt.get());
-                        if (decoded.isPresent()
-                                && GluonGlfsStash.put(decoded.get().restTag(), decoded.get().sections(), raw)) {
+                        if (decoded.isEmpty()) {
+                            runtime.stats().recordGlfsDecodeFail();
+                        } else if (!GluonGlfsStash.put(decoded.get().restTag(), decoded.get().sections(), raw)) {
+                            runtime.stats().recordGlfsStashFail();
+                        } else {
                             runtime.stats().recordGlfsOk();
                             cir.setReturnValue(decoded.get().restTag());
                             return;
                         }
                     }
-                    runtime.stats().recordGlfsFallback();
+                    // GLFS not used: parse the raw bytes we already have (no second disk read).
+                    CompoundTag tag = NbtIo.read(
+                            new java.io.DataInputStream(new java.io.ByteArrayInputStream(raw)),
+                            NbtAccounter.unlimitedHeap());
+                    cir.setReturnValue(tag);
+                    return;
                 }
+                // Missing/corrupt/oversized: fall through to vanilla path.
             }
             Optional<CompoundTag> tagOpt = api.readMcaChunkZeroCopy(
                     pathUtf8,

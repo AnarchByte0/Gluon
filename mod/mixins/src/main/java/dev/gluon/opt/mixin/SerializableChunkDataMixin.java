@@ -67,7 +67,7 @@ public abstract class SerializableChunkDataMixin {
                     original.structureData()));
             return;
         }
-        GluonRuntime.get().stats().recordGlfsFallback();
+        GluonRuntime.get().stats().recordGlfsBuildFail();
         try {
             GLUON_REPARSING.set(Boolean.TRUE);
             CompoundTag fullTag = NbtIo.read(

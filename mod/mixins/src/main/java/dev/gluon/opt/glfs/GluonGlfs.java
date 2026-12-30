@@ -59,19 +59,25 @@ public final class GluonGlfs {
     public record DecodedChunk(List<DecodedSection> sections, CompoundTag restTag) {
     }
 
+    private static <T> Optional<T> fail(String reason) {
+        lastDecodeError = reason;
+        dev.gluon.opt.stats.GluonStats.lastGlfsError = reason;
+        return Optional.empty();
+    }
+
     public static Optional<DecodedChunk> decode(byte[] glfs) {
         try {
             ByteBuffer buf = ByteBuffer.wrap(glfs).order(ByteOrder.LITTLE_ENDIAN);
             if (buf.remaining() < 6) {
-                return Optional.empty();
+                return fail("header_too_small");
             }
             int magic = buf.getInt();
             if (magic != 0x32464C47) { // "GLF2" little-endian
-                return Optional.empty();
+                return fail("bad_magic:" + Integer.toHexString(magic));
             }
             int sectionCount = buf.getShort() & 0xFFFF;
             if (sectionCount > MAX_SECTIONS) {
-                return Optional.empty();
+                return fail("section_count:" + sectionCount);
             }
             List<DecodedSection> sections = new ArrayList<>(sectionCount);
             for (int i = 0; i < sectionCount; i++) {
@@ -82,22 +88,22 @@ public final class GluonGlfs {
                 byte[] blockLight = (flags & 0x04) != 0 ? readBytes(buf) : null;
                 byte[] skyLight = (flags & 0x08) != 0 ? readBytes(buf) : null;
                 if ((flags & 0x01) != 0 && (states == null || !validateStates(states))) {
-                    return Optional.empty();
+                    return fail("invalid_states:y=" + y);
                 }
                 if (biomePayload != null && biomePayload.length < 1) {
-                    return Optional.empty();
+                    return fail("empty_biome_payload:y=" + y);
                 }
                 if (blockLight != null && blockLight.length != DataLayer.SIZE) {
-                    return Optional.empty();
+                    return fail("bad_block_light:y=" + y);
                 }
                 if (skyLight != null && skyLight.length != DataLayer.SIZE) {
-                    return Optional.empty();
+                    return fail("bad_sky_light:y=" + y);
                 }
                 sections.add(new DecodedSection(y, states, biomePayload, blockLight, skyLight));
             }
             int restLen = buf.getInt();
             if (restLen < 0 || restLen != buf.remaining()) {
-                return Optional.empty();
+                return fail("rest_len:" + restLen + "/rem=" + buf.remaining());
             }
             byte[] restBytes = new byte[restLen];
             buf.get(restBytes);
@@ -105,12 +111,14 @@ public final class GluonGlfs {
                     new DataInputStream(new ByteArrayInputStream(restBytes)),
                     NbtAccounter.unlimitedHeap());
             if (restTag == null) {
-                return Optional.empty();
+                return fail("rest_tag_null");
             }
             lastDecodeError = null;
+            dev.gluon.opt.stats.GluonStats.lastGlfsError = null;
             return Optional.of(new DecodedChunk(sections, restTag));
         } catch (RuntimeException | java.io.IOException e) {
             lastDecodeError = e.getClass().getSimpleName() + ": " + e.getMessage();
+            dev.gluon.opt.stats.GluonStats.lastGlfsError = lastDecodeError;
             return Optional.empty();
         }
     }
@@ -237,17 +245,19 @@ public final class GluonGlfs {
             for (String entry : container.palette()) {
                 BlockState resolved = resolveBlockState(entry);
                 if (resolved == null) {
-                    return Optional.empty();
+                    return fail("block_state_unresolved:" + entry);
                 }
                 palette.add(resolved);
             }
             DataResult<PalettedContainer<BlockState>> unpacked = PalettedContainer.unpack(
                     strategy,
                     new PalettedContainerRO.PackedData<>(palette, storageOf(container.data())));
+            if (unpacked.result().isEmpty()) {
+                return fail("block_unpack:" + unpacked.error().map(Object::toString).orElse("empty"));
+            }
             return unpacked.result();
         } catch (RuntimeException e) {
-            lastDecodeError = "block unpack: " + e;
-            return Optional.empty();
+            return fail("block_unpack_ex:" + e);
         }
     }
 
@@ -270,14 +280,17 @@ public final class GluonGlfs {
                     new DataInputStream(new ByteArrayInputStream(root)),
                     NbtAccounter.unlimitedHeap());
             if (tag == null) {
-                return Optional.empty();
+                return fail("biome_tag_null");
             }
             DataResult<PalettedContainerRO<Holder<Biome>>> result =
                     (DataResult<PalettedContainerRO<Holder<Biome>>>)
                             (DataResult<?>) factory.biomeContainerCodec().parse(NbtOps.INSTANCE, tag);
+            if (result.result().isEmpty()) {
+                return fail("biome_parse:" + result.error().map(Object::toString).orElse("empty"));
+            }
             return result.result();
         } catch (Throwable t) {
-            return Optional.empty();
+            return fail("biome_ex:" + t);
         }
     }
 
@@ -313,7 +326,7 @@ public final class GluonGlfs {
             }
             return Optional.of(out);
         } catch (RuntimeException e) {
-            return Optional.empty();
+            return fail("build_sections_ex:" + e);
         }
     }
 
