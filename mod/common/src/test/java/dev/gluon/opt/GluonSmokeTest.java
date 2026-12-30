@@ -8,6 +8,7 @@ import dev.gluon.opt.nativeapi.MemorySegmentDataInput;
 import dev.gluon.opt.section.GluonBitStorageDedup;
 import dev.gluon.opt.section.GluonClientDedup;
 import dev.gluon.opt.section.GluonLightDedup;
+import dev.gluon.opt.section.GluonNbtStringDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 import dev.gluon.opt.section.GluonStateCacheDedup;
 import dev.gluon.opt.section.GluonStringDedup;
@@ -353,7 +354,16 @@ public final class GluonSmokeTest {
             throw new AssertionError("GluonClientDedup material check failed");
         }
         GluonClientDedup.clear();
-        System.out.println("[ok] Identifier string & client BakedQuad/MaterialInfo deduplication");
+        GluonNbtStringDedup.clear();
+        Object tag1 = new Object();
+        GluonNbtStringDedup.put("minecraft:stone", tag1);
+        if (GluonNbtStringDedup.get(new String("minecraft:stone")) != tag1
+                || GluonNbtStringDedup.get("minecraft:air") != null
+                || GluonNbtStringDedup.hits() != 1) {
+            throw new AssertionError("GluonNbtStringDedup check failed");
+        }
+        GluonNbtStringDedup.clear();
+        System.out.println("[ok] Identifier, NBT StringTag & client BakedQuad/MaterialInfo deduplication");
     }
 
     private static void testCompatDetector() {

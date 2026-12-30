@@ -13,6 +13,7 @@ use std::time::{Instant, SystemTime};
 
 use flate2::read::{GzDecoder, ZlibDecoder};
 use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::{GluonError, Result};
@@ -444,32 +445,55 @@ impl AnvilRegionReader {
         }
 
         let region_path = path.to_path_buf();
+        let cpu_pool = pools.cpu_arc();
         let _ = pools.spawn_io(move || {
-            for (nx, nz) in neighbors {
-                {
-                    let pf = prefetch_cache().lock();
-                    if pf.bytes >= PREFETCH_MAX_BYTES {
-                        break;
-                    }
-                    if pf.entries.contains_key(&(region_path.clone(), nx, nz)) {
-                        continue;
+            let mut compressed_batch = Vec::with_capacity(neighbors.len());
+            {
+                let pf = prefetch_cache().lock();
+                if pf.bytes >= PREFETCH_MAX_BYTES {
+                    return;
+                }
+                for (nx, nz) in neighbors {
+                    if !pf.entries.contains_key(&(region_path.clone(), nx, nz)) {
+                        compressed_batch.push((nx, nz));
                     }
                 }
-                if let Ok(Some((comp, payload))) =
+            }
+            if compressed_batch.is_empty() {
+                return;
+            }
+            let raw_payloads: Vec<_> = compressed_batch
+                .into_iter()
+                .filter_map(|(nx, nz)| {
                     Self::read_compressed_payload(&region_path, nx, nz)
-                    && let Ok(raw) =
+                        .ok()
+                        .flatten()
+                        .map(|(comp, payload)| (nx, nz, comp, payload))
+                })
+                .collect();
+            if raw_payloads.is_empty() {
+                return;
+            }
+            let decompressed: Vec<_> = cpu_pool.install(|| {
+                raw_payloads
+                    .into_par_iter()
+                    .filter_map(|(nx, nz, comp, payload)| {
                         decompress_record(comp, &payload, MAX_RECORD_DECOMPRESSED_BYTES)
-                {
-                    let mut pf = prefetch_cache().lock();
-                    if pf.bytes.saturating_add(raw.len()) <= PREFETCH_MAX_BYTES {
-                        let key = (region_path.clone(), nx, nz);
-                        if !pf.entries.contains_key(&key) {
-                            pf.bytes += raw.len();
-                            pf.entries.insert(key, raw);
-                        }
-                    } else {
-                        break;
+                            .ok()
+                            .map(|raw| (nx, nz, raw))
+                    })
+                    .collect()
+            });
+            let mut pf = prefetch_cache().lock();
+            for (nx, nz, raw) in decompressed {
+                if pf.bytes.saturating_add(raw.len()) <= PREFETCH_MAX_BYTES {
+                    let key = (region_path.clone(), nx, nz);
+                    if !pf.entries.contains_key(&key) {
+                        pf.bytes += raw.len();
+                        pf.entries.insert(key, raw);
                     }
+                } else {
+                    break;
                 }
             }
         });

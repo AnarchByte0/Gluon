@@ -2,9 +2,9 @@
 
 Cross-loader (**Fabric + NeoForge**) optimization mod for **Minecraft: Java Edition 26.4.1+** (built-in Vulkan 1.3 renderer untouched) powered by a safe **Rust `cdylib`** core via the **Java 25 FFM API (`java.lang.foreign`)**.
 
-## Key Features (v0.6.0)
+## Key Features (v0.7.0)
 - **Zero-copy `.mca` / `.mcc` Reader (`RegionFileStorageMixin` + `MemorySegmentDataInput`)**:
-  - Rust `.mca`/`.mcc` reader with `Arc<[u8; 8192]>` cached headers, bounded open-file handles, lock-free decompression, and a bounded `4 MiB` async neighborhood prefetcher (auto-evicted after 5s idle).
+  - Rust `.mca`/`.mcc` reader with `Arc<[u8; 8192]>` cached headers, bounded open-file handles, lock-free decompression, and a dual-pool bounded `4 MiB` async prefetcher (`io_pool` reads compressed neighbor batches, `rayon` `cpu_pool` decompresses in parallel; auto-evicted after 5s idle).
   - Feeds `NbtIo.read` directly from off-heap memory (zero `byte[]` / `DataInputStream` allocation) with a 512-slot per-thread ASCII string intern cache.
 - **Accelerated Auto-Save (`RegionFileVersionMixin` + `GluonZlibOutputStream`)**:
   - Compresses standard DEFLATE/zlib (`.mca` `id == 2`) chunk writes via Rust `zlib-rs` while keeping the on-disk format 100% vanilla-compatible.
@@ -18,6 +18,7 @@ Cross-loader (**Fabric + NeoForge**) optimization mod for **Minecraft: Java Edit
   - **`Identifier` String Deduplication (`IdentifierMixin` + `GluonStringDedup`)**: lock-free 16,384-slot direct-mapped `AtomicReferenceArray` (zero `WeakReference`, ~64 KB fixed footprint) sharing duplicate namespace/path strings across registries, recipes, models, and NBT on both client and server (`idDedup` counter in `/gluonstats`).
   - **Client Baked Model Deduplication (`BakedQuadMixin` + `BakedQuadMaterialInfoMixin` + `GluonClientDedup`)**: client-only canonicalization of `Vector3fc` vertex positions and `BakedQuad.MaterialInfo` records (`modelDedup` counter; auto-disabled alongside `ferritecore`).
   - **Singleplayer Zero-Copy Chunk Transfer (`ClientboundLevelChunkPacketDataMixin` + `LevelChunkMixin`)**: skips allocating/serializing the ~60 KB `byte[]` chunk buffer in pure singleplayer by passing CoW-shared `LevelChunkSection` snapshots (with lazy serialization fallback when LAN opens or mods access `STREAM_CODEC`; `localZC` counter in `/gluonstats`).
+  - **Global NBT `StringTag` Deduplication (`StringTagMixin` + `GluonNbtStringDedup`)**: lock-free 8,192-slot direct-mapped cache (~64 KB fixed, zero `WeakReference`) deduplicating immutable `StringTag` instances across chunks, entities, block entities, items, and structures (`nbtStr` counter in `/gluonstats`).
   - **Adaptive + Budget-Aware Sweeper**: reacts to `MemoryMXBean` heap pressure (`NORMAL` / `PRESSURE` ≥65% / `CRITICAL` ≥80%) and defers/halves work when `avgTickTimeNanos` exceeds 25 ms / 40 ms.
   - Automatic GC reclamation via `ReferenceQueue` and full cleanup on world unload.
 - **Zero-Copy Netty Networking (`CipherBaseMixin`, `CompressionDecoderMixin`, `CompressionEncoderMixin`)**:
@@ -33,14 +34,14 @@ Cross-loader (**Fabric + NeoForge**) optimization mod for **Minecraft: Java Edit
 
 | Run (`--large`, `view-distance=16`) | Server `Done (...)` | Wall | Peak RSS | Final RSS | Live Heap (post-GC) | Errors |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Vanilla Warm Load | `1.225s` | `5.14s` | `838.2 MB` | `797.5 MB` | `220.3 MB` | `0` |
-| Fabric Only Warm Load | `1.564s` | `9.08s` | `1208.7 MB` | `1154.9 MB` | `235.5 MB` | `0` |
-| **Fabric + Gluon v0.6.0** | `1.766s` | `10.80s` | **`1152.7 MB` (−56.0 MB)** | **`1097.9 MB` (−57.0 MB)** | **`214.4 MB` (−21.1 MB vs Fabric, −5.9 MB vs Vanilla)** | `0` |
+| Vanilla Warm Load | `1.639s` | `6.01s` | `852.6 MB` | `800.2 MB` | `223.2 MB` | `0` |
+| Fabric Only Warm Load | `1.536s` | `10.08s` | `1142.2 MB` | `1113.2 MB` | `233.7 MB` | `0` |
+| **Fabric + Gluon v0.7.0** | `1.712s` | `10.22s` | `1357.9 MB` | `1337.4 MB` | **`213.1 MB` (−20.6 MB vs Fabric, −10.1 MB vs Vanilla)** | `0` |
 
-Live telemetry: `.mca` I/O **`0.04 ms/chunk` (`2,643 ops`)**, `7,547` off-heap sections (`cold=429`, `ratio=3.36x`), **`idDedup=536,592`**, **`stateDedup=60,279`**, **`cow=1,778`**, **`lightCompact=1,149`**, `fallbacks=0`.
+Live telemetry: `.mca` I/O **`0.04 ms/chunk` (`2,644 ops`)**, `7,560` off-heap sections (`cold=393`, `ratio=3.45x`), **`nbtStr=568,377`**, **`idDedup=540,411`**, **`stateDedup=60,279`**, **`cow=2,633`**, **`lightCompact=1,130`**, `fallbacks=0`.
 
 ## Running & Recommended JVM Flags (Java 25)
-1. Place `gluon-0.6.0+mc26.4.1.jar` in your Fabric or NeoForge 26.4.1 `mods/` folder.
+1. Place `gluon-0.7.0+mc26.4.1.jar` in your Fabric or NeoForge 26.4.1 `mods/` folder.
 2. Recommended JVM flags:
    ```
    -XX:+UseCompactObjectHeaders --enable-native-access=ALL-UNNAMED
@@ -59,6 +60,7 @@ Live telemetry: `.mca` I/O **`0.04 ms/chunk` (`2,643 ops`)**, `7,547` off-heap s
 | `strip_threading_detector` | `true` | Shared no-op `ThreadingDetector` + skip `acquire`/`release` |
 | `dedup_blockstate_cache` | `true` | Deduplicate `BlockStateBase$Cache` & `occlusionShapesByFace` |
 | `dedup_identifiers` | `true` | Deduplicate `Identifier` namespace/path strings |
+| `dedup_nbt_strings` | `true` | Global lock-free NBT `StringTag` deduplication |
 | `dedup_client_models` | `true` | Client-only `BakedQuad` vertex & `MaterialInfo` dedup |
 | `singleplayer_zero_copy_enabled` | `true` | Zero-copy local chunk transfer in pure singleplayer |
 | `auto_compat_enabled` | `true` | Auto-disable modules overlapping with other perf mods |
@@ -76,7 +78,7 @@ Live telemetry: `.mca` I/O **`0.04 ms/chunk` (`2,643 ops`)**, `7,547` off-heap s
 ## Building
 ```powershell
 cargo build --release -p gluon-ffi
-python scripts/build_mods.py --version 0.6.0 --mc-version 26.4.1 --native-lib target/release/gluon_ffi.dll --out-dir mod/build/libs
+python scripts/build_mods.py --version 0.7.0 --mc-version 26.4.1 --native-lib target/release/gluon_ffi.dll --out-dir mod/build/libs
 ```
 
 Multi-platform CI builds (`windows-x86_64`, `linux-x86_64` with `mimalloc/local_dynamic_tls`, `linux-aarch64`, `macos-aarch64`) are configured in `.github/workflows/ci.yml`, and tagged releases (`v*`) are published automatically via `.github/workflows/release.yml`.

@@ -4,6 +4,7 @@ import dev.gluon.opt.nativeapi.GluonNative;
 import dev.gluon.opt.section.GluonBitStorageDedup;
 import dev.gluon.opt.section.GluonClientDedup;
 import dev.gluon.opt.section.GluonLightDedup;
+import dev.gluon.opt.section.GluonNbtStringDedup;
 import dev.gluon.opt.section.GluonStateCacheDedup;
 import dev.gluon.opt.section.GluonStringDedup;
 
@@ -63,17 +64,19 @@ public final class GluonStats {
         long lightCompacted = GluonLightDedup.homogenousCompacted();
         long stateDedup = GluonStateCacheDedup.totalHits();
         long idDedup = GluonStringDedup.hits();
+        long nbtStr = GluonNbtStringDedup.hits();
         long modelDedup = GluonClientDedup.totalHits();
         long localZc = localZeroCopyChunks.get();
         String cowSuffix = cowHits > 0 ? " cow=" + cowHits : "";
         String lightSuffix = lightCompacted > 0 ? " lightCompact=" + lightCompacted : "";
         String stateSuffix = stateDedup > 0 ? " stateDedup=" + stateDedup : "";
         String idSuffix = idDedup > 0 ? " idDedup=" + idDedup : "";
+        String nbtSuffix = nbtStr > 0 ? " nbtStr=" + nbtStr : "";
         String modelSuffix = modelDedup > 0 ? " modelDedup=" + modelDedup : "";
         String zcSuffix = localZc > 0 ? " localZC=" + localZc : "";
         return String.format(
                 Locale.ROOT,
-                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s%s%s%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
+                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s%s%s%s%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
                 mode,
                 snap.offHeapMb(),
                 snap.storedSections(),
@@ -83,6 +86,7 @@ public final class GluonStats {
                 lightSuffix,
                 stateSuffix,
                 idSuffix,
+                nbtSuffix,
                 modelSuffix,
                 zcSuffix,
                 heapRatio * 100.0,

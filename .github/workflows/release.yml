@@ -79,7 +79,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            VERSION="0.6.0"
+            VERSION="0.7.0"
           fi
           python3 scripts/build_mods.py \
             --version "$VERSION" \

@@ -19,7 +19,7 @@ type IoJob = Box<dyn FnOnce() + Send + 'static>;
 
 /// Dual isolated pools + atomic telemetry counters.
 pub struct GluonPools {
-    cpu_pool: ThreadPool,
+    cpu_pool: Arc<ThreadPool>,
     cpu_threads: u32,
     io_tx: Option<SyncSender<IoJob>>,
     io_workers: Vec<JoinHandle<()>>,
@@ -81,7 +81,7 @@ impl GluonPools {
         }
 
         Ok(Self {
-            cpu_pool,
+            cpu_pool: Arc::new(cpu_pool),
             cpu_threads: cpu_count as u32,
             io_tx: Some(tx),
             io_workers,
@@ -95,6 +95,12 @@ impl GluonPools {
     #[inline]
     pub fn cpu(&self) -> &ThreadPool {
         &self.cpu_pool
+    }
+
+    /// Cloned `Arc` handle to the CPU-bound `rayon::ThreadPool` for dual-pool pipelines.
+    #[inline]
+    pub fn cpu_arc(&self) -> Arc<ThreadPool> {
+        Arc::clone(&self.cpu_pool)
     }
 
     /// Submits a blocking I/O job to the dedicated I/O pool.

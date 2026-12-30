@@ -20,6 +20,7 @@ public final class GluonConfig {
     public boolean stripThreadingDetector = true;
     public boolean dedupBlockStateCache = true;
     public boolean dedupIdentifiers = true;
+    public boolean dedupNbtStrings = true;
     public boolean dedupClientModels = true;
     public boolean singleplayerZeroCopyEnabled = true;
     public boolean autoCompatEnabled = true;
@@ -52,6 +53,7 @@ public final class GluonConfig {
                 cfg.stripThreadingDetector = getBool(props, "strip_threading_detector", cfg.stripThreadingDetector);
                 cfg.dedupBlockStateCache = getBool(props, "dedup_blockstate_cache", cfg.dedupBlockStateCache);
                 cfg.dedupIdentifiers = getBool(props, "dedup_identifiers", cfg.dedupIdentifiers);
+                cfg.dedupNbtStrings = getBool(props, "dedup_nbt_strings", cfg.dedupNbtStrings);
                 cfg.dedupClientModels = getBool(props, "dedup_client_models", cfg.dedupClientModels);
                 cfg.singleplayerZeroCopyEnabled = getBool(props, "singleplayer_zero_copy_enabled", cfg.singleplayerZeroCopyEnabled);
                 cfg.autoCompatEnabled = getBool(props, "auto_compat_enabled", cfg.autoCompatEnabled);
@@ -93,6 +95,7 @@ public final class GluonConfig {
             props.setProperty("strip_threading_detector", Boolean.toString(stripThreadingDetector));
             props.setProperty("dedup_blockstate_cache", Boolean.toString(dedupBlockStateCache));
             props.setProperty("dedup_identifiers", Boolean.toString(dedupIdentifiers));
+            props.setProperty("dedup_nbt_strings", Boolean.toString(dedupNbtStrings));
             props.setProperty("dedup_client_models", Boolean.toString(dedupClientModels));
             props.setProperty("singleplayer_zero_copy_enabled", Boolean.toString(singleplayerZeroCopyEnabled));
             props.setProperty("auto_compat_enabled", Boolean.toString(autoCompatEnabled));
