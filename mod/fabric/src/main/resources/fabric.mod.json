@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "gluon",
-  "version": "0.10.1+mc26.4.1",
+  "version": "0.10.2+mc26.4.1",
   "name": "Gluon",
   "description": "Cross-loader Rust FFM optimization mod for Minecraft 26.4.1+ (RAM/heap savings, async .mca/NBT I/O, off-heap LZ4 sections).",
   "license": "MIT OR Apache-2.0",
