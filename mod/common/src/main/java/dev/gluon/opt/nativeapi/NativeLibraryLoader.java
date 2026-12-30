@@ -11,8 +11,9 @@ import java.util.Optional;
 /**
  * Resolves the platform-appropriate {@code gluon_ffi} native library from:
  * 1. {@code -Dgluon.native.path=<path>}
- * 2. {@code <gameDir>/gluon/natives/<libName>}
- * 3. Bundled JAR resource {@code /META-INF/natives/<platformId>/<libName>}
+ * 2. {@code <gameDir>/.gluon/natives/<libName>} (legacy {@code <gameDir>/gluon/natives/} also honored)
+ * 3. Bundled JAR resource {@code /META-INF/natives/<platformId>/<libName>},
+ *    extracted to {@code <gameDir>/.gluon/natives-cache/<platformId>/}
  */
 public final class NativeLibraryLoader {
     private NativeLibraryLoader() {}
@@ -98,9 +99,14 @@ public final class NativeLibraryLoader {
         String libName = libraryFileName(platformId);
 
         if (gameDir != null) {
-            Path local = gameDir.resolve("gluon").resolve("natives").resolve(libName);
+            Path local = gameDir.resolve(".gluon").resolve("natives").resolve(libName);
             if (Files.isRegularFile(local)) {
                 return Optional.of(local);
+            }
+            // Legacy pre-.gluon location, kept for existing manual installs.
+            Path legacy = gameDir.resolve("gluon").resolve("natives").resolve(libName);
+            if (Files.isRegularFile(legacy)) {
+                return Optional.of(legacy);
             }
         }
 
@@ -110,7 +116,7 @@ public final class NativeLibraryLoader {
                 if (in == null) {
                     continue;
                 }
-                Path cacheDir = (gameDir != null ? gameDir.resolve("gluon") : Path.of(System.getProperty("java.io.tmpdir"), "gluon"))
+                Path cacheDir = (gameDir != null ? gameDir.resolve(".gluon") : Path.of(System.getProperty("java.io.tmpdir"), ".gluon"))
                         .resolve("natives-cache")
                         .resolve(candidate);
                 Files.createDirectories(cacheDir);
