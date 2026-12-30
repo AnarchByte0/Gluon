@@ -386,7 +386,7 @@ public final class GluonSmokeTest {
         String report = stats.formatReport(
                 true,
                 "",
-                new dev.gluon.opt.nativeapi.GluonNative.StatsSnapshot(0, 0, 0.0, 0.0, 0, 0, 0, 0),
+                new dev.gluon.opt.nativeapi.GluonNative.StatsSnapshot(0L, 0L, 0L, 0L, 0L, 0, 0, 0, 0),
                 0.37,
                 "NORMAL");
         if (!report.contains("glfs=1") || !report.contains("glfsFb=5")
