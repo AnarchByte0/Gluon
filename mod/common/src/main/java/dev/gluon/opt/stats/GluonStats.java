@@ -21,6 +21,8 @@ public final class GluonStats {
     private final AtomicLong netFallbacks = new AtomicLong();
     private final AtomicLong localZeroCopyChunks = new AtomicLong();
     private final AtomicLong densityBatches = new AtomicLong();
+    private final AtomicLong glfsOk = new AtomicLong();
+    private final AtomicLong glfsFallbacks = new AtomicLong();
 
     public void recordNativeInitFallback() {
         nativeInitFallbacks.incrementAndGet();
@@ -48,6 +50,14 @@ public final class GluonStats {
 
     public long densityBatches() {
         return densityBatches.get();
+    }
+
+    public void recordGlfsOk() {
+        glfsOk.incrementAndGet();
+    }
+
+    public void recordGlfsFallback() {
+        glfsFallbacks.incrementAndGet();
     }
 
     public long localZeroCopyChunks() {
@@ -84,9 +94,13 @@ public final class GluonStats {
         String modelSuffix = modelDedup > 0 ? " modelDedup=" + modelDedup : "";
         String zcSuffix = localZc > 0 ? " localZC=" + localZc : "";
         String densitySuffix = densityBatches.get() > 0 ? " density=" + densityBatches.get() : "";
+        String glfsSuffix = glfsOk.get() > 0 ? " glfs=" + glfsOk.get() : "";
+        String glfsFbSuffix = glfsFallbacks.get() > 0 ? " glfsFb=" + glfsFallbacks.get() : "";
+        String nbtColSuffix = GluonNbtStringDedup.collisions() > 0 ? " nbtCol=" + GluonNbtStringDedup.collisions() : "";
+        String idColSuffix = GluonStringDedup.collisions() > 0 ? " idCol=" + GluonStringDedup.collisions() : "";
         return String.format(
                 Locale.ROOT,
-                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s%s%s%s%s%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
+                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s%s%s%s%s%s%s%s%s%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
                 mode,
                 snap.offHeapMb(),
                 snap.storedSections(),
@@ -100,6 +114,10 @@ public final class GluonStats {
                 modelSuffix,
                 zcSuffix,
                 densitySuffix,
+                glfsSuffix,
+                glfsFbSuffix,
+                nbtColSuffix,
+                idColSuffix,
                 heapRatio * 100.0,
                 pressureLabel,
                 snap.ioReadOps(),

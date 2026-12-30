@@ -17,6 +17,7 @@ public final class GluonNbtStringDedup {
     private static final AtomicReferenceArray<String> KEYS = new AtomicReferenceArray<>(SLOTS);
     private static final AtomicReferenceArray<Object> VALUES = new AtomicReferenceArray<>(SLOTS);
     private static final AtomicLong HITS = new AtomicLong();
+    private static final AtomicLong COLLISIONS = new AtomicLong();
 
     private GluonNbtStringDedup() {}
 
@@ -30,12 +31,18 @@ public final class GluonNbtStringDedup {
                 HITS.incrementAndGet();
                 return (T) v;
             }
+        } else if (k != null) {
+            COLLISIONS.incrementAndGet();
         }
         return null;
     }
 
     public static void put(String s, Object tag) {
         int slot = s.hashCode() & MASK;
+        String existing = KEYS.get(slot);
+        if (existing != null && !existing.equals(s)) {
+            COLLISIONS.incrementAndGet();
+        }
         VALUES.lazySet(slot, tag);
         KEYS.lazySet(slot, s);
     }
@@ -44,11 +51,16 @@ public final class GluonNbtStringDedup {
         return HITS.get();
     }
 
+    public static long collisions() {
+        return COLLISIONS.get();
+    }
+
     public static void clear() {
         for (int i = 0; i < SLOTS; i++) {
             KEYS.lazySet(i, null);
             VALUES.lazySet(i, null);
         }
         HITS.set(0L);
+        COLLISIONS.set(0L);
     }
 }

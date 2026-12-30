@@ -20,6 +20,7 @@ public final class GluonStringDedup {
     private static final ConcurrentHashMap<String, String> NAMESPACES = new ConcurrentHashMap<>();
     private static final AtomicReferenceArray<String> PATHS = new AtomicReferenceArray<>(PATH_SLOTS);
     private static final AtomicLong HITS = new AtomicLong();
+    private static final AtomicLong COLLISIONS = new AtomicLong();
 
     private GluonStringDedup() {}
 
@@ -59,6 +60,9 @@ public final class GluonStringDedup {
             }
             return existing;
         }
+        if (existing != null) {
+            COLLISIONS.incrementAndGet();
+        }
         PATHS.lazySet(slot, s);
         return s;
     }
@@ -67,11 +71,16 @@ public final class GluonStringDedup {
         return HITS.get();
     }
 
+    public static long collisions() {
+        return COLLISIONS.get();
+    }
+
     public static void clear() {
         NAMESPACES.clear();
         for (int i = 0; i < PATH_SLOTS; i++) {
             PATHS.lazySet(i, null);
         }
         HITS.set(0L);
+        COLLISIONS.set(0L);
     }
 }

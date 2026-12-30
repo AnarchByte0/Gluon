@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "gluon-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aes",
  "bytes",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "gluon-ffi"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "gluon-core",
  "mimalloc",

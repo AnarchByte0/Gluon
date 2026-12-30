@@ -17,6 +17,7 @@
     "CompressionEncoderMixin",
     "StreamCryptoUtilsMixin",
     "CipherBaseMixin",
+    "SerializableChunkDataMixin",
     "density.AbsSamplerMixin",
     "density.SquareSamplerMixin",
     "density.CubeSamplerMixin",

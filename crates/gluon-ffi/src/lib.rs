@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use gluon_core::anvil::AnvilRegionReader;
 use gluon_core::error::GluonError;
-use gluon_core::nbt::extract_vanilla_sections_flat;
+use gluon_core::nbt::{extract_glfs_v2, extract_vanilla_sections_flat};
 #[cfg(feature = "net")]
 use gluon_core::net::{
     DEFAULT_MAX_UNCOMPRESSED_SIZE, MinecraftCipher, zlib_compress, zlib_compress_into,
@@ -586,6 +586,31 @@ pub unsafe extern "C" fn gluon_nbt_extract_sections_flat(
         // SAFETY: `nbt_ptr` is non-null for `nbt_len` bytes.
         let nbt = unsafe { slice::from_raw_parts(nbt_ptr, nbt_len as usize) };
         match extract_vanilla_sections_flat(nbt) {
+            Ok(flat) => write_output_bytes(&flat, out_buf, out_cap, out_len),
+            Err(err) => map_error(&err) as i32,
+        }
+    })
+}
+
+/// GLFS v2 extraction: decoded paletted sections + rest-of-chunk compound bytes.
+///
+/// # Safety
+/// Same contract as [`gluon_nbt_extract_sections_flat`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gluon_nbt_extract_glfs_v2(
+    nbt_ptr: *const u8,
+    nbt_len: u32,
+    out_buf: *mut u8,
+    out_cap: u32,
+    out_len: *mut u32,
+) -> i32 {
+    ffi_guard(|| {
+        if nbt_ptr.is_null() || out_len.is_null() {
+            return GluonStatus::NullPtr as i32;
+        }
+        // SAFETY: `nbt_ptr` is non-null for `nbt_len` bytes.
+        let nbt = unsafe { slice::from_raw_parts(nbt_ptr, nbt_len as usize) };
+        match extract_glfs_v2(nbt) {
             Ok(flat) => write_output_bytes(&flat, out_buf, out_cap, out_len),
             Err(err) => map_error(&err) as i32,
         }

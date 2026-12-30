@@ -28,6 +28,7 @@ public final class GluonConfig {
     public boolean networkCodecEnabled = true;
     public boolean networkCryptoEnabled = true;
     public boolean densitySimdEnabled = true;
+    public boolean glfsEnabled = true;
     public int cpuThreads = 0; // 0 = auto (cores / 4, clamped 2..4)
     public int ioThreads = 1;  // dedicated small I/O pool
     public int sectionIdleMs = 4_000;
@@ -62,6 +63,7 @@ public final class GluonConfig {
                 cfg.networkCodecEnabled = getBool(props, "network_codec_enabled", cfg.networkCodecEnabled);
                 cfg.networkCryptoEnabled = getBool(props, "network_crypto_enabled", cfg.networkCryptoEnabled);
                 cfg.densitySimdEnabled = getBool(props, "density_simd_enabled", cfg.densitySimdEnabled);
+                cfg.glfsEnabled = getBool(props, "glfs_enabled", cfg.glfsEnabled);
                 cfg.cpuThreads = getInt(props, "cpu_threads", cfg.cpuThreads, 0, 64);
                 cfg.ioThreads = getInt(props, "io_threads", cfg.ioThreads, 1, 8);
                 cfg.sectionIdleMs = getInt(props, "section_idle_ms", cfg.sectionIdleMs, 1000, 600_000);
@@ -105,6 +107,7 @@ public final class GluonConfig {
             props.setProperty("network_codec_enabled", Boolean.toString(networkCodecEnabled));
             props.setProperty("network_crypto_enabled", Boolean.toString(networkCryptoEnabled));
             props.setProperty("density_simd_enabled", Boolean.toString(densitySimdEnabled));
+            props.setProperty("glfs_enabled", Boolean.toString(glfsEnabled));
             props.setProperty("cpu_threads", Integer.toString(cpuThreads));
             props.setProperty("io_threads", Integer.toString(ioThreads));
             props.setProperty("section_idle_ms", Integer.toString(sectionIdleMs));

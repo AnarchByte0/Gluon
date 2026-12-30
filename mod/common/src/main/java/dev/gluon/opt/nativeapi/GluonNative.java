@@ -153,6 +153,7 @@ public final class GluonNative {
     private final MethodHandle mcaReadChunk;
     private final MethodHandle mcaInvalidatePath;
     private final MethodHandle nbtExtractSectionsFlat;
+    private final MethodHandle nbtExtractGlfsV2;
     private final MethodHandle zlibCompress;
     private final MethodHandle zlibDecompress;
     private final MethodHandle cipherCreate;
@@ -232,6 +233,14 @@ public final class GluonNative {
                         ValueLayout.ADDRESS,
                         ValueLayout.JAVA_INT));
         this.nbtExtractSectionsFlat = downcall("gluon_nbt_extract_sections_flat",
+                FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS,
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS,
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS));
+        this.nbtExtractGlfsV2 = downcall("gluon_nbt_extract_glfs_v2",
                 FunctionDescriptor.of(
                         ValueLayout.JAVA_INT,
                         ValueLayout.ADDRESS,
@@ -644,6 +653,33 @@ public final class GluonNative {
             for (int attempt = 0; attempt < 2; attempt++) {
                 MemorySegment buf = arena.allocate(ValueLayout.JAVA_BYTE, cap);
                 int rc = (int) nbtExtractSectionsFlat.invokeExact(src, nbtBytes.length, buf, cap, outLen);
+                if (rc == STATUS_OK) {
+                    int len = outLen.get(ValueLayout.JAVA_INT, 0);
+                    return Optional.of(buf.asSlice(0, len).toArray(ValueLayout.JAVA_BYTE));
+                }
+                if (rc == STATUS_BUFFER_TOO_SMALL) {
+                    cap = outLen.get(ValueLayout.JAVA_INT, 0);
+                    if (cap <= 0) {
+                        return Optional.empty();
+                    }
+                    continue;
+                }
+                return Optional.empty();
+            }
+            return Optional.empty();
+        } catch (Throwable t) {
+            return Optional.empty();
+        }
+    }
+
+    public Optional<byte[]> extractGlfsV2(byte[] nbtBytes) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment src = arena.allocateFrom(ValueLayout.JAVA_BYTE, nbtBytes);
+            MemorySegment outLen = arena.allocate(ValueLayout.JAVA_INT);
+            int cap = Math.max(256, nbtBytes.length);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                MemorySegment buf = arena.allocate(ValueLayout.JAVA_BYTE, cap);
+                int rc = (int) nbtExtractGlfsV2.invokeExact(src, nbtBytes.length, buf, cap, outLen);
                 if (rc == STATUS_OK) {
                     int len = outLen.get(ValueLayout.JAVA_INT, 0);
                     return Optional.of(buf.asSlice(0, len).toArray(ValueLayout.JAVA_BYTE));

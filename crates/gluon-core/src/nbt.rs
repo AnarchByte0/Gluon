@@ -689,6 +689,318 @@ pub fn extract_vanilla_sections_flat(nbt_bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Magic header for GLFS v2 buffers (decoded sections + rest-of-chunk compound).
+pub const GLFS_V2_MAGIC: &[u8; 4] = b"GLF2";
+
+const GLFS_MAX_SECTIONS: usize = 1024;
+const GLFS_MAX_PALETTE: usize = 65536;
+const GLFS_MAX_DATA_LONGS: usize = 8192;
+const GLFS_MAX_ENTRY_BYTES: usize = 4096;
+
+impl SliceCursor<'_> {
+    #[inline]
+    fn read_i64(&mut self) -> Result<i64> {
+        let end = self
+            .pos
+            .checked_add(8)
+            .ok_or(GluonError::UnexpectedEof { needed: 8 })?;
+        let s = self
+            .data
+            .get(self.pos..end)
+            .ok_or_else(|| GluonError::UnexpectedEof {
+                needed: end.saturating_sub(self.data.len()),
+            })?;
+        self.pos = end;
+        Ok(i64::from_be_bytes([
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        ]))
+    }
+}
+
+struct DecodedContainer {
+    /// Palette entries as `name` or `name[prop=value,...]` strings.
+    palette: Vec<String>,
+    /// Packed bit-storage longs (native values), absent for single-entry containers.
+    data: Option<Vec<i64>>,
+}
+
+struct DecodedSection<'a> {
+    y: i8,
+    block_states: Option<DecodedContainer>,
+    biomes: Option<DecodedContainer>,
+    block_light: &'a [u8],
+    sky_light: &'a [u8],
+}
+
+/// Decodes one palette entry compound (`{Name, Properties?}` payload).
+fn decode_palette_entry(cur: &mut SliceCursor<'_>) -> Result<String> {
+    let mut name: Option<String> = None;
+    let mut props: Vec<String> = Vec::new();
+    loop {
+        let tag_id = cur.read_u8()?;
+        if tag_id == 0 {
+            break;
+        }
+        let key = cur.read_str_bytes()?;
+        match (key, tag_id) {
+            (b"Name", 8) => {
+                let raw = cur.read_str_bytes()?;
+                name = Some(
+                    String::from_utf8(raw.to_vec())
+                        .map_err(|e| GluonError::Nbt(format!("palette name not utf8: {e}")))?,
+                );
+            }
+            (b"Properties", 10) => loop {
+                let p_id = cur.read_u8()?;
+                if p_id == 0 {
+                    break;
+                }
+                let p_key = cur.read_str_bytes()?;
+                if p_id == 8 {
+                    let p_val = cur.read_str_bytes()?;
+                    let k = String::from_utf8(p_key.to_vec())
+                        .map_err(|e| GluonError::Nbt(format!("property key not utf8: {e}")))?;
+                    let v = String::from_utf8(p_val.to_vec())
+                        .map_err(|e| GluonError::Nbt(format!("property value not utf8: {e}")))?;
+                    props.push(format!("{k}={v}"));
+                } else {
+                    cur.skip_tag_payload(p_id, 5)?;
+                }
+            },
+            _ => cur.skip_tag_payload(tag_id, 4)?,
+        }
+    }
+    let name = name.ok_or_else(|| GluonError::Nbt("palette entry without Name".into()))?;
+    let entry = if props.is_empty() {
+        name
+    } else {
+        format!("{}[{}]", name, props.join(","))
+    };
+    if entry.len() > GLFS_MAX_ENTRY_BYTES {
+        return Err(GluonError::Nbt("palette entry too large".into()));
+    }
+    Ok(entry)
+}
+
+/// Decodes a `block_states`/`biomes` paletted-container compound payload.
+fn decode_palette_container(cur: &mut SliceCursor<'_>) -> Result<DecodedContainer> {
+    let mut palette: Option<Vec<String>> = None;
+    let mut data: Option<Vec<i64>> = None;
+    loop {
+        let tag_id = cur.read_u8()?;
+        if tag_id == 0 {
+            break;
+        }
+        let key = cur.read_str_bytes()?;
+        match (key, tag_id) {
+            (b"palette", 9) => {
+                let elem_id = cur.read_u8()?;
+                let count = cur.read_i32()?;
+                if count < 0 {
+                    return Err(GluonError::Nbt("negative palette length".into()));
+                }
+                if elem_id != 10 && count > 0 {
+                    return Err(GluonError::Nbt("palette elements must be compounds".into()));
+                }
+                let count = count as usize;
+                if count > GLFS_MAX_PALETTE {
+                    return Err(GluonError::Nbt("palette too large".into()));
+                }
+                let mut entries = Vec::with_capacity(count);
+                for _ in 0..count {
+                    entries.push(decode_palette_entry(cur)?);
+                }
+                palette = Some(entries);
+            }
+            (b"data", 12) => {
+                let count = cur.read_i32()?;
+                if count < 0 {
+                    return Err(GluonError::Nbt("negative data length".into()));
+                }
+                let count = count as usize;
+                if count > GLFS_MAX_DATA_LONGS {
+                    return Err(GluonError::Nbt("container data too large".into()));
+                }
+                let mut longs = Vec::with_capacity(count);
+                for _ in 0..count {
+                    longs.push(cur.read_i64()?);
+                }
+                data = Some(longs);
+            }
+            _ => cur.skip_tag_payload(tag_id, 4)?,
+        }
+    }
+    let palette =
+        palette.ok_or_else(|| GluonError::Nbt("paletted container without palette".into()))?;
+    if palette.is_empty() {
+        return Err(GluonError::Nbt("empty paletted container palette".into()));
+    }
+    Ok(DecodedContainer { palette, data })
+}
+
+fn write_glfs_container(out: &mut Vec<u8>, container: &DecodedContainer) {
+    out.extend_from_slice(&(container.palette.len() as u32).to_le_bytes());
+    for entry in &container.palette {
+        out.extend_from_slice(&(entry.len() as u16).to_le_bytes());
+        out.extend_from_slice(entry.as_bytes());
+    }
+    match &container.data {
+        Some(longs) => {
+            out.push(1);
+            out.extend_from_slice(&(longs.len() as u32).to_le_bytes());
+            for v in longs {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+}
+
+/// GLFS v2 extraction: decodes vanilla `sections` into palette/bit-storage form
+/// and emits the rest of the chunk compound (with `sections` replaced by an empty
+/// list) so Java can parse everything else without touching section subtrees.
+///
+/// Binary layout (little-endian):
+/// - `magic`: `[u8; 4]` = `b"GLF2"`, `section_count`: `u16`
+/// - Per section: `y: i8`, `flags: u8` (bit0 block_states, bit1 biomes,
+///   bit2 BlockLight, bit3 SkyLight); present containers in flag order
+///   (`u32 palette_len`, entries as `u16 len + utf8` `name[prop=val,...]`,
+///   `u8 has_data`, optional `u32 long_count + i64 LE` longs); present light
+///   arrays as `u32 len + bytes`.
+/// - Tail: `rest_len: u32` + rest compound bytes (named TAG_Compound).
+pub fn extract_glfs_v2(nbt_bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut cur = SliceCursor::new(nbt_bytes);
+    let root_id = cur.read_u8()?;
+    if root_id != 10 {
+        return Err(GluonError::Nbt(format!(
+            "expected root TAG_Compound (10), got {root_id}"
+        )));
+    }
+    let root_name = cur.read_str_bytes()?;
+
+    let mut rest: Vec<u8> = Vec::with_capacity(nbt_bytes.len());
+    rest.push(10);
+    rest.extend_from_slice(&(root_name.len() as u16).to_be_bytes());
+    rest.extend_from_slice(root_name);
+
+    let mut sections: Vec<DecodedSection<'_>> = Vec::new();
+
+    loop {
+        let entry_start = cur.pos;
+        let tag_id = cur.read_u8()?;
+        if tag_id == 0 {
+            rest.push(0);
+            break;
+        }
+        let key = cur.read_str_bytes()?;
+        if key == b"sections" && tag_id == 9 {
+            let elem_id = cur.read_u8()?;
+            let count = cur.read_i32()?;
+            if count < 0 {
+                return Err(GluonError::Nbt("negative sections list length".into()));
+            }
+            if elem_id != 10 && count > 0 {
+                return Err(GluonError::Nbt(
+                    "sections list elements must be TAG_Compound".into(),
+                ));
+            }
+            if count as usize > GLFS_MAX_SECTIONS {
+                return Err(GluonError::Nbt("too many sections in chunk".into()));
+            }
+            for _ in 0..(count as usize) {
+                let mut section = DecodedSection {
+                    y: 0,
+                    block_states: None,
+                    biomes: None,
+                    block_light: &[],
+                    sky_light: &[],
+                };
+                loop {
+                    let s_tag = cur.read_u8()?;
+                    if s_tag == 0 {
+                        break;
+                    }
+                    let s_key = cur.read_str_bytes()?;
+                    match (s_key, s_tag) {
+                        (b"Y", 1) => section.y = cur.read_i8()?,
+                        (b"block_states", 10) => {
+                            section.block_states = Some(decode_palette_container(&mut cur)?);
+                        }
+                        (b"biomes", 10) => {
+                            section.biomes = Some(decode_palette_container(&mut cur)?);
+                        }
+                        (b"BlockLight", 7) => {
+                            let len = cur.read_i32()?;
+                            if len < 0 {
+                                return Err(GluonError::Nbt("negative BlockLight length".into()));
+                            }
+                            section.block_light = cur.read_bytes(len as usize)?;
+                        }
+                        (b"SkyLight", 7) => {
+                            let len = cur.read_i32()?;
+                            if len < 0 {
+                                return Err(GluonError::Nbt("negative SkyLight length".into()));
+                            }
+                            section.sky_light = cur.read_bytes(len as usize)?;
+                        }
+                        _ => cur.skip_tag_payload(s_tag, 3)?,
+                    }
+                }
+                sections.push(section);
+            }
+            // Rest compound gets an empty sections list in place of the payload.
+            rest.push(9);
+            rest.extend_from_slice(&8u16.to_be_bytes());
+            rest.extend_from_slice(b"sections");
+            rest.push(10);
+            rest.extend_from_slice(&0i32.to_be_bytes());
+        } else {
+            cur.skip_tag_payload(tag_id, 2)?;
+            rest.extend_from_slice(&cur.data[entry_start..cur.pos]);
+        }
+    }
+
+    let count = u16::try_from(sections.len())
+        .map_err(|_| GluonError::Nbt("too many sections in chunk".into()))?;
+    let mut out = Vec::with_capacity(10 + rest.len());
+    out.extend_from_slice(GLFS_V2_MAGIC);
+    out.extend_from_slice(&count.to_le_bytes());
+    for s in &sections {
+        let mut flags = 0u8;
+        if s.block_states.is_some() {
+            flags |= 0x01;
+        }
+        if s.biomes.is_some() {
+            flags |= 0x02;
+        }
+        if !s.block_light.is_empty() {
+            flags |= 0x04;
+        }
+        if !s.sky_light.is_empty() {
+            flags |= 0x08;
+        }
+        out.push(s.y as u8);
+        out.push(flags);
+        if let Some(c) = &s.block_states {
+            write_glfs_container(&mut out, c);
+        }
+        if let Some(c) = &s.biomes {
+            write_glfs_container(&mut out, c);
+        }
+        if flags & 0x04 != 0 {
+            out.extend_from_slice(&(s.block_light.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.block_light);
+        }
+        if flags & 0x08 != 0 {
+            out.extend_from_slice(&(s.sky_light.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.sky_light);
+        }
+    }
+    out.extend_from_slice(&(rest.len() as u32).to_le_bytes());
+    out.extend_from_slice(&rest);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,5 +1067,103 @@ mod tests {
         assert_eq!(flags & 0x02, 0x00); // no biomes
         let bl_len = u32::from_le_bytes([flat[16], flat[17], flat[18], flat[19]]);
         assert_eq!(bl_len, 2048);
+    }
+
+    #[test]
+    fn extract_glfs_v2_decodes_sections_and_rest() {
+        let mut props = BTreeMap::new();
+        props.insert("facing".into(), NbtTag::String("north".into()));
+        props.insert("half".into(), NbtTag::String("bottom".into()));
+        let mut e1 = BTreeMap::new();
+        e1.insert("Name".into(), NbtTag::String("minecraft:stone".into()));
+        let mut e2 = BTreeMap::new();
+        e2.insert("Name".into(), NbtTag::String("minecraft:oak_stairs".into()));
+        e2.insert("Properties".into(), NbtTag::Compound(props));
+        let mut bs = BTreeMap::new();
+        bs.insert(
+            "palette".into(),
+            NbtTag::List(vec![NbtTag::Compound(e1), NbtTag::Compound(e2)]),
+        );
+        bs.insert(
+            "data".into(),
+            NbtTag::LongArray(vec![0x0102_0304_0506_0708]),
+        );
+        let mut biome_entry = BTreeMap::new();
+        biome_entry.insert("Name".into(), NbtTag::String("minecraft:plains".into()));
+        let mut biomes = BTreeMap::new();
+        biomes.insert(
+            "palette".into(),
+            NbtTag::List(vec![NbtTag::Compound(biome_entry)]),
+        );
+
+        let mut sec = BTreeMap::new();
+        sec.insert("Y".into(), NbtTag::Byte(-4));
+        sec.insert("block_states".into(), NbtTag::Compound(bs));
+        sec.insert("biomes".into(), NbtTag::Compound(biomes));
+        sec.insert("BlockLight".into(), NbtTag::ByteArray(vec![0x0F; 2048]));
+
+        let mut root = BTreeMap::new();
+        root.insert("DataVersion".into(), NbtTag::Int(4325));
+        root.insert("sections".into(), NbtTag::List(vec![NbtTag::Compound(sec)]));
+
+        let mut encoded = BytesMut::new();
+        encode_named_nbt("", &NbtTag::Compound(root), &mut encoded).unwrap();
+
+        let out = extract_glfs_v2(&encoded).unwrap();
+        assert_eq!(&out[..4], GLFS_V2_MAGIC);
+        let mut pos = 4usize;
+        let rd_u16 = |p: &mut usize| {
+            let v = u16::from_le_bytes([out[*p], out[*p + 1]]);
+            *p += 2;
+            v
+        };
+        let rd_u32 = |p: &mut usize| {
+            let v = u32::from_le_bytes([out[*p], out[*p + 1], out[*p + 2], out[*p + 3]]);
+            *p += 4;
+            v
+        };
+        assert_eq!(rd_u16(&mut pos), 1);
+        assert_eq!(out[pos] as i8, -4);
+        pos += 1;
+        assert_eq!(out[pos], 0x07); // block_states + biomes + BlockLight
+        pos += 1;
+        // block_states container
+        assert_eq!(rd_u32(&mut pos), 2);
+        let e1_len = rd_u16(&mut pos) as usize;
+        assert_eq!(&out[pos..pos + e1_len], b"minecraft:stone");
+        pos += e1_len;
+        let e2_len = rd_u16(&mut pos) as usize;
+        assert_eq!(
+            &out[pos..pos + e2_len],
+            b"minecraft:oak_stairs[facing=north,half=bottom]"
+        );
+        pos += e2_len;
+        assert_eq!(out[pos], 1); // has_data
+        pos += 1;
+        assert_eq!(rd_u32(&mut pos), 1);
+        let long_bytes: [u8; 8] = out[pos..pos + 8].try_into().unwrap();
+        assert_eq!(i64::from_le_bytes(long_bytes), 0x0102_0304_0506_0708);
+        pos += 8;
+        // biomes container
+        assert_eq!(rd_u32(&mut pos), 1);
+        let b_len = rd_u16(&mut pos) as usize;
+        assert_eq!(&out[pos..pos + b_len], b"minecraft:plains");
+        pos += b_len;
+        assert_eq!(out[pos], 0); // no data
+        pos += 1;
+        // BlockLight
+        assert_eq!(rd_u32(&mut pos), 2048);
+        assert!(out[pos..pos + 2048].iter().all(|&b| b == 0x0F));
+        pos += 2048;
+        // rest compound: DataVersion kept, sections emptied
+        let rest_len = rd_u32(&mut pos) as usize;
+        assert_eq!(pos + rest_len, out.len());
+        let mut rest_buf = BytesMut::from(&out[pos..]);
+        let (_, rest_tag) = decode_named_nbt(&mut rest_buf).unwrap();
+        let NbtTag::Compound(rest_map) = rest_tag else {
+            panic!("rest is not a compound");
+        };
+        assert_eq!(rest_map.get("DataVersion"), Some(&NbtTag::Int(4325)));
+        assert_eq!(rest_map.get("sections"), Some(&NbtTag::List(vec![])));
     }
 }

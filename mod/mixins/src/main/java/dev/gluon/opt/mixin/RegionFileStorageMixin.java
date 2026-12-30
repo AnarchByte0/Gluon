@@ -1,6 +1,8 @@
 package dev.gluon.opt.mixin;
 
 import dev.gluon.opt.GluonRuntime;
+import dev.gluon.opt.mixin.glfs.GluonGlfs;
+import dev.gluon.opt.mixin.glfs.GluonGlfsStash;
 import dev.gluon.opt.nativeapi.GluonNative;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
@@ -64,6 +66,24 @@ public abstract class RegionFileStorageMixin {
         }
         try {
             byte[] pathUtf8 = gluonResolveRegionUtf8(pos);
+            if (runtime.config().glfsEnabled) {
+                Optional<byte[]> rawOpt = api.readMcaChunkUtf8(
+                        pathUtf8, pos.getRegionLocalX(), pos.getRegionLocalZ());
+                if (rawOpt.isPresent()) {
+                    byte[] raw = rawOpt.get();
+                    Optional<byte[]> glfsOpt = api.extractGlfsV2(raw);
+                    if (glfsOpt.isPresent()) {
+                        Optional<GluonGlfs.DecodedChunk> decoded = GluonGlfs.decode(glfsOpt.get());
+                        if (decoded.isPresent()
+                                && GluonGlfsStash.put(decoded.get().restTag(), decoded.get().sections(), raw)) {
+                            runtime.stats().recordGlfsOk();
+                            cir.setReturnValue(decoded.get().restTag());
+                            return;
+                        }
+                    }
+                    runtime.stats().recordGlfsFallback();
+                }
+            }
             Optional<CompoundTag> tagOpt = api.readMcaChunkZeroCopy(
                     pathUtf8,
                     pos.getRegionLocalX(),
