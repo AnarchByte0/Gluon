@@ -39,28 +39,69 @@ jobs:
           - platform: windows-x86_64
             os: windows-latest
             rust_target: x86_64-pc-windows-msvc
+            build_target: x86_64-pc-windows-msvc
             lib: gluon_ffi.dll
+            use_zig: false
+            rustflags: ""
           - platform: windows-aarch64
             os: windows-11-arm
             rust_target: aarch64-pc-windows-msvc
+            build_target: aarch64-pc-windows-msvc
             lib: gluon_ffi.dll
-            experimental: true
+            use_zig: false
+            rustflags: ""
           - platform: linux-x86_64
             os: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
+            build_target: x86_64-unknown-linux-gnu.2.28
             lib: libgluon_ffi.so
+            use_zig: true
+            rustflags: ""
           - platform: linux-aarch64
             os: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
+            build_target: aarch64-unknown-linux-gnu.2.28
             lib: libgluon_ffi.so
+            use_zig: true
+            rustflags: ""
+          - platform: linux-x86_64-musl
+            os: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-musl
+            build_target: x86_64-unknown-linux-musl
+            lib: libgluon_ffi.so
+            use_zig: true
+            rustflags: "-C target-feature=-crt-static"
+            experimental: true
+          - platform: linux-aarch64-musl
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            build_target: aarch64-unknown-linux-musl
+            lib: libgluon_ffi.so
+            use_zig: true
+            rustflags: "-C target-feature=-crt-static"
+            experimental: true
+          - platform: linux-riscv64
+            os: ubuntu-24.04
+            rust_target: riscv64gc-unknown-linux-gnu
+            build_target: riscv64gc-unknown-linux-gnu
+            lib: libgluon_ffi.so
+            use_zig: true
+            rustflags: ""
+            experimental: true
           - platform: macos-aarch64
             os: macos-latest
             rust_target: aarch64-apple-darwin
+            build_target: aarch64-apple-darwin
             lib: libgluon_ffi.dylib
+            use_zig: false
+            rustflags: ""
           - platform: macos-x86_64
             os: macos-latest
             rust_target: x86_64-apple-darwin
+            build_target: x86_64-apple-darwin
             lib: libgluon_ffi.dylib
+            use_zig: false
+            rustflags: ""
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -69,7 +110,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}-${{ matrix.rust_target }}
-      - run: cargo build --release -p gluon-ffi --target ${{ matrix.rust_target }}
+      - name: Install Zig
+        if: matrix.use_zig
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.0
+      - name: Install cargo-zigbuild
+        if: matrix.use_zig
+        uses: taiki-e/install-action@cargo-zigbuild
+      - name: Build native library
+        shell: bash
+        env:
+          RUSTFLAGS: "${{ matrix.rustflags }}"
+        run: |
+          if [ "${{ matrix.use_zig }}" = "true" ]; then
+            cargo zigbuild --release -p gluon-ffi --target "${{ matrix.build_target }}"
+          else
+            cargo build --release -p gluon-ffi --target "${{ matrix.build_target }}"
+          fi
       - name: Stage native library
         shell: bash
         run: |

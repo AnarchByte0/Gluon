@@ -37,11 +37,38 @@ public final class NativeLibraryLoader {
             archPart = "x86_64";
         } else if (arch.equals("aarch64") || arch.equals("arm64")) {
             archPart = "aarch64";
+        } else if (arch.equals("riscv64")) {
+            archPart = "riscv64";
         } else {
             return Optional.empty();
         }
 
         return Optional.of(osPart + "-" + archPart);
+    }
+
+    /**
+     * Bundled-native candidates in preference order. On musl-based Linux
+     * (Alpine etc.) the musl build is tried before the glibc build, matching
+     * the per-platform artifacts shipped by CI ({@code linux-<arch>-musl}).
+     */
+    public static java.util.List<String> platformCandidates(String platformId) {
+        if (platformId.startsWith("linux-")) {
+            String archPart = platformId.substring("linux-".length());
+            if ((archPart.equals("x86_64") || archPart.equals("aarch64")) && isMuslLinux(archPart)) {
+                return java.util.List.of(platformId + "-musl", platformId);
+            }
+        }
+        return java.util.List.of(platformId);
+    }
+
+    private static boolean isMuslLinux(String archPart) {
+        try {
+            return Files.exists(Path.of("/etc/alpine-release"))
+                    || Files.exists(Path.of("/lib/libc.musl-" + archPart + ".so.1"))
+                    || Files.exists(Path.of("/lib/libc.musl.so.1"));
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public static String libraryFileName(String platformId) {
@@ -77,22 +104,25 @@ public final class NativeLibraryLoader {
             }
         }
 
-        String resourcePath = "/META-INF/natives/" + platformId + "/" + libName;
-        try (InputStream in = NativeLibraryLoader.class.getResourceAsStream(resourcePath)) {
-            if (in == null) {
-                return Optional.empty();
+        for (String candidate : platformCandidates(platformId)) {
+            String resourcePath = "/META-INF/natives/" + candidate + "/" + libName;
+            try (InputStream in = NativeLibraryLoader.class.getResourceAsStream(resourcePath)) {
+                if (in == null) {
+                    continue;
+                }
+                Path cacheDir = (gameDir != null ? gameDir.resolve("gluon") : Path.of(System.getProperty("java.io.tmpdir"), "gluon"))
+                        .resolve("natives-cache")
+                        .resolve(candidate);
+                Files.createDirectories(cacheDir);
+                Path target = cacheDir.resolve(libName);
+                Path tmp = cacheDir.resolve(libName + ".tmp");
+                Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                return Optional.of(target);
+            } catch (IOException ignored) {
+                // Try the next candidate.
             }
-            Path cacheDir = (gameDir != null ? gameDir.resolve("gluon") : Path.of(System.getProperty("java.io.tmpdir"), "gluon"))
-                    .resolve("natives-cache")
-                    .resolve(platformId);
-            Files.createDirectories(cacheDir);
-            Path target = cacheDir.resolve(libName);
-            Path tmp = cacheDir.resolve(libName + ".tmp");
-            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-            return Optional.of(target);
-        } catch (IOException ignored) {
-            return Optional.empty();
         }
+        return Optional.empty();
     }
 }
