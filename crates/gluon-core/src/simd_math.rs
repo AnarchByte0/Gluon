@@ -104,7 +104,10 @@ pub fn eval_density_batch(
         DensityOp::Squeeze => {
             for d in dst.iter_mut() {
                 let c = d.clamp(-1.0, 1.0);
-                *d = c * 0.5 - c * c * c * (1.0 / 24.0);
+                // Match vanilla bit-for-bit: `c / 2 - cube(c) / 24`. Multiplying
+                // by `1.0 / 24.0` differs by up to 1 ulp and can flip blocks at
+                // density thresholds, changing generated terrain.
+                *d = c * 0.5 - (c * c * c) / 24.0;
             }
         }
         DensityOp::HalfNegative => {

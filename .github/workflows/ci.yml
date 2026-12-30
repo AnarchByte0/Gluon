@@ -77,7 +77,7 @@ jobs:
       - name: Build unified Fabric + NeoForge JAR
         run: |
           python3 scripts/build_mods.py \
-            --version 0.8.0 \
+            --version 0.9.0 \
             --mc-version 26.4.1 \
             --native-dir natives \
             --out-dir mod/build/libs

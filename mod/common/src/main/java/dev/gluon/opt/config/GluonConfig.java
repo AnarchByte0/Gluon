@@ -27,12 +27,13 @@ public final class GluonConfig {
     public boolean adaptiveMemoryEnabled = true;
     public boolean networkCodecEnabled = true;
     public boolean networkCryptoEnabled = true;
+    public boolean densitySimdEnabled = true;
     public int cpuThreads = 0; // 0 = auto (cores / 4, clamped 2..4)
     public int ioThreads = 1;  // dedicated small I/O pool
-    public int sectionIdleMs = 10_000;
-    public int sectionColdMs = 30_000;
-    public int sectionSweepIntervalTicks = 60;
-    public int sectionSweepBatch = 512;
+    public int sectionIdleMs = 4_000;
+    public int sectionColdMs = 12_000;
+    public int sectionSweepIntervalTicks = 30;
+    public int sectionSweepBatch = 1024;
     public int sectionMinLongs = 4;
 
     public static GluonConfig load(Path configFile) {
@@ -60,6 +61,7 @@ public final class GluonConfig {
                 cfg.adaptiveMemoryEnabled = getBool(props, "adaptive_memory_enabled", cfg.adaptiveMemoryEnabled);
                 cfg.networkCodecEnabled = getBool(props, "network_codec_enabled", cfg.networkCodecEnabled);
                 cfg.networkCryptoEnabled = getBool(props, "network_crypto_enabled", cfg.networkCryptoEnabled);
+                cfg.densitySimdEnabled = getBool(props, "density_simd_enabled", cfg.densitySimdEnabled);
                 cfg.cpuThreads = getInt(props, "cpu_threads", cfg.cpuThreads, 0, 64);
                 cfg.ioThreads = getInt(props, "io_threads", cfg.ioThreads, 1, 8);
                 cfg.sectionIdleMs = getInt(props, "section_idle_ms", cfg.sectionIdleMs, 1000, 600_000);
@@ -102,6 +104,7 @@ public final class GluonConfig {
             props.setProperty("adaptive_memory_enabled", Boolean.toString(adaptiveMemoryEnabled));
             props.setProperty("network_codec_enabled", Boolean.toString(networkCodecEnabled));
             props.setProperty("network_crypto_enabled", Boolean.toString(networkCryptoEnabled));
+            props.setProperty("density_simd_enabled", Boolean.toString(densitySimdEnabled));
             props.setProperty("cpu_threads", Integer.toString(cpuThreads));
             props.setProperty("io_threads", Integer.toString(ioThreads));
             props.setProperty("section_idle_ms", Integer.toString(sectionIdleMs));

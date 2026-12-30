@@ -16,7 +16,17 @@
     "CompressionDecoderMixin",
     "CompressionEncoderMixin",
     "StreamCryptoUtilsMixin",
-    "CipherBaseMixin"
+    "CipherBaseMixin",
+    "density.AbsSamplerMixin",
+    "density.SquareSamplerMixin",
+    "density.CubeSamplerMixin",
+    "density.SqueezeSamplerMixin",
+    "density.LeakyReluSamplerMixin",
+    "density.ClampSamplerMixin",
+    "density.AddSamplerMixin",
+    "density.MulSamplerMixin",
+    "density.ConstAddSamplerMixin",
+    "density.ConstMulSamplerMixin"
   ],
   "client": [
     "client.BakedQuadMixin",

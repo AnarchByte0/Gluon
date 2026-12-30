@@ -561,6 +561,16 @@ public final class GluonSmokeTest {
         if (Math.abs(dst[1] - expected) > 1e-6f) {
             throw new AssertionError("DENSITY_SQUEEZE value mismatch: " + dst[1]);
         }
+        // Zero-copy range variant (DensityBuffer views): only the subrange changes.
+        float[] wide = {99.0f, -2.0f, 0.0f, 2.0f, 99.0f};
+        float[] wideRhs = {7.0f, 1.0f, 1.0f, -1.0f, 7.0f};
+        if (!api.densityBatchOpRange(GluonNative.DENSITY_ADD, wide, 1, 3, wideRhs, 1, 0.0f, 0.0f)
+                || !Arrays.equals(wide, new float[]{99.0f, -1.0f, 1.0f, 1.0f, 99.0f})) {
+            throw new AssertionError("DENSITY_ADD range mismatch: " + Arrays.toString(wide));
+        }
+        if (api.densityBatchOpRange(GluonNative.DENSITY_ADD, wide, 3, 3, null, 0, 0.0f, 0.0f)) {
+            throw new AssertionError("DENSITY_ADD range must reject out-of-bounds subrange");
+        }
         System.out.println("[ok] GluonZlibOutputStream (" + payload.length + " -> " + compressed.length + " B) + SIMD density batch");
     }
 

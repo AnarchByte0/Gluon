@@ -79,7 +79,15 @@ pub fn detect_storage_format(raw: &[u8]) -> StorageFormat {
 #[must_use]
 pub fn decode_lz4_block(input: &[u8], max_output: usize) -> Option<Vec<u8>> {
     const MIN_MATCH: usize = 4;
-    let mut out: Vec<u8> = Vec::new();
+    // Reserve proportionally to the (already in-memory) input so the common
+    // case needs no reallocation, without ever allocating beyond what a
+    // hostile input could force relative to its own size.
+    let reserve = input
+        .len()
+        .saturating_mul(4)
+        .saturating_add(64)
+        .min(max_output);
+    let mut out: Vec<u8> = Vec::with_capacity(reserve);
     let mut cursor = 0usize;
 
     while cursor < input.len() {
@@ -134,9 +142,24 @@ pub fn decode_lz4_block(input: &[u8], max_output: usize) -> Option<Vec<u8>> {
             return None;
         }
         let match_start = out.len() - offset;
-        for step in 0..match_len {
-            let byte = out[match_start + step];
-            out.push(byte);
+        if offset == 1 {
+            // Single-byte run (air/stone sections): one memset instead of a
+            // per-byte push loop.
+            let byte = out[match_start];
+            out.resize(out.len().saturating_add(match_len), byte);
+        } else {
+            // Overlapping copy with period `offset`: bytes produced are exact
+            // repeats of the last `offset` bytes, so the available source
+            // window doubles each `extend_from_within` (memmove-speed) instead
+            // of a per-byte push loop. Chunk never exceeds the already
+            // produced window, keeping this byte-identical to forward copy.
+            let mut remaining = match_len;
+            while remaining > 0 {
+                let avail = out.len() - match_start;
+                let chunk = remaining.min(avail);
+                out.extend_from_within(match_start..match_start + chunk);
+                remaining -= chunk;
+            }
         }
     }
 
@@ -882,6 +905,29 @@ mod tests {
         assert_eq!(decoded, sample);
         // Reject when exceeding max_output.
         assert!(decode_lz4_block(&compressed, sample.len() - 1).is_none());
+    }
+
+    #[test]
+    fn lz4_decode_overlapping_matches() {
+        // offset=1 run: 1 literal 'Z', match_len 9 -> "Z" * 10.
+        let run_block: [u8; 4] = [0x15, b'Z', 1, 0];
+        assert_eq!(decode_lz4_block(&run_block, 64).unwrap(), vec![b'Z'; 10]);
+        // offset=3 period with match_len (10) > offset: "abc" repeated.
+        let mut period_block = vec![0x36u8];
+        period_block.extend_from_slice(b"abc");
+        period_block.extend_from_slice(&3u16.to_le_bytes());
+        assert_eq!(
+            decode_lz4_block(&period_block, 64).unwrap(),
+            b"abcabcabcabca".to_vec()
+        );
+        // offset=16 period, match longer than the period.
+        let mut wide_block = vec![0xFFu8, 1u8]; // 15+1 literals, match ext follows offset
+        wide_block.extend_from_slice(b"0123456789abcdef");
+        wide_block.extend_from_slice(&16u16.to_le_bytes());
+        wide_block.push(20u8); // match_len = 4 + 15 + 20 = 39
+        let mut expected = b"0123456789abcdef".repeat(4);
+        expected.truncate(16 + 39);
+        assert_eq!(decode_lz4_block(&wide_block, 128).unwrap(), expected);
     }
 
     #[test]

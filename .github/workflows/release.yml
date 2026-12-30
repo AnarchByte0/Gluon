@@ -9,7 +9,7 @@ on:
       version:
         description: "Version label when run manually (without leading 'v')"
         required: false
-        default: "0.8.0"
+        default: "0.9.0"
 
 permissions:
   contents: write
@@ -105,7 +105,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="${{ inputs.version || '0.8.0' }}"
+            VERSION="${{ inputs.version || '0.9.0' }}"
           fi
           python3 scripts/build_mods.py \
             --version "$VERSION" \

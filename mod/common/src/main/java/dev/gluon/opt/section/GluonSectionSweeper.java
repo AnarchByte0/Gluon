@@ -239,10 +239,10 @@ public final class GluonSectionSweeper {
         if (!adaptiveEnabled) {
             return MemoryPressure.NORMAL;
         }
-        if (heapRatio >= 0.80) {
+        if (heapRatio >= 0.70) {
             return MemoryPressure.CRITICAL;
         }
-        if (heapRatio >= 0.65) {
+        if (heapRatio >= 0.55) {
             return MemoryPressure.PRESSURE;
         }
         return MemoryPressure.NORMAL;

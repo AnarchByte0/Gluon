@@ -919,6 +919,43 @@ public final class GluonNative {
     }
 
     /**
+     * Range variant of {@link #densityBatchOp} over subranges of {@code dst}/{@code rhs}
+     * (DensityBuffer views share one backing array with offset 0 and {@code size} elements).
+     * Heap segments cannot be passed to a downcall directly, so only the subrange is
+     * copied through the thread-local scratch buffers.
+     */
+    public boolean densityBatchOpRange(int op, float[] dst, int dstOff, int len, float[] rhs, int rhsOff, float p0, float p1) {
+        if (dst == null || len <= 0) {
+            return len == 0;
+        }
+        if (dstOff < 0 || len > dst.length - dstOff) {
+            return false;
+        }
+        if (rhs != null && (rhsOff < 0 || len > rhs.length - rhsOff)) {
+            return false;
+        }
+        try {
+            int bytes = len * 4;
+            Scratch s = SCRATCH.get();
+            MemorySegment dstSeg = s.ensureOut(bytes);
+            MemorySegment.copy(dst, dstOff, dstSeg, ValueLayout.JAVA_FLOAT, 0, len);
+            MemorySegment rhsSeg = MemorySegment.NULL;
+            if (rhs != null) {
+                rhsSeg = s.ensureIn(bytes);
+                MemorySegment.copy(rhs, rhsOff, rhsSeg, ValueLayout.JAVA_FLOAT, 0, len);
+            }
+            int rc = (int) densityBatchOp.invokeExact(op, len, dstSeg, rhsSeg, p0, p1);
+            if (rc != STATUS_OK) {
+                return false;
+            }
+            MemorySegment.copy(dstSeg, ValueLayout.JAVA_FLOAT, 0, dst, dstOff, len);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
      * Zero-copy {@code zlib-rs} decompression between two direct {@link ByteBuffer}s.
      *
      * @return number of bytes written to {@code outDirect}, or {@code -1} on error / buffer too small.

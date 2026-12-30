@@ -20,6 +20,7 @@ public final class GluonStats {
     private final AtomicLong sectionFallbacks = new AtomicLong();
     private final AtomicLong netFallbacks = new AtomicLong();
     private final AtomicLong localZeroCopyChunks = new AtomicLong();
+    private final AtomicLong densityBatches = new AtomicLong();
 
     public void recordNativeInitFallback() {
         nativeInitFallbacks.incrementAndGet();
@@ -39,6 +40,14 @@ public final class GluonStats {
 
     public void recordLocalZeroCopy() {
         localZeroCopyChunks.incrementAndGet();
+    }
+
+    public void recordDensityBatch() {
+        densityBatches.incrementAndGet();
+    }
+
+    public long densityBatches() {
+        return densityBatches.get();
     }
 
     public long localZeroCopyChunks() {
@@ -74,9 +83,10 @@ public final class GluonStats {
         String nbtSuffix = nbtStr > 0 ? " nbtStr=" + nbtStr : "";
         String modelSuffix = modelDedup > 0 ? " modelDedup=" + modelDedup : "";
         String zcSuffix = localZc > 0 ? " localZC=" + localZc : "";
+        String densitySuffix = densityBatches.get() > 0 ? " density=" + densityBatches.get() : "";
         return String.format(
                 Locale.ROOT,
-                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s%s%s%s%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
+                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s%s%s%s%s%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
                 mode,
                 snap.offHeapMb(),
                 snap.storedSections(),
@@ -89,6 +99,7 @@ public final class GluonStats {
                 nbtSuffix,
                 modelSuffix,
                 zcSuffix,
+                densitySuffix,
                 heapRatio * 100.0,
                 pressureLabel,
                 snap.ioReadOps(),
