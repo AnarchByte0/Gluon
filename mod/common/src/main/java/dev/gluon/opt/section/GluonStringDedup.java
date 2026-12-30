@@ -1,21 +1,24 @@
 package dev.gluon.opt.section;
 
-import java.lang.ref.WeakReference;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
- * Bounded canonicalization tables for {@code Identifier} namespace and path strings.
+ * Lock-free, zero-allocation canonicalization tables for {@code Identifier}
+ * namespace and path strings.
  *
- * Pure Java (no Minecraft types on compile classpath). Shares duplicate strings across
- * registries, models, recipes, advancements, and NBT lookups on both client and server.
+ * Uses a bounded {@link ConcurrentHashMap} for namespaces and a fixed 16,384-slot
+ * direct-mapped {@link AtomicReferenceArray} for paths (zero {@code WeakReference},
+ * zero {@code HashMap$Node}, ~64 KB fixed footprint).
  */
 public final class GluonStringDedup {
     private static final int MAX_NAMESPACES = 1024;
-    private static final int MAX_PATHS = 32768;
+    private static final int PATH_SLOTS = 16384;
+    private static final int PATH_MASK = PATH_SLOTS - 1;
 
     private static final ConcurrentHashMap<String, String> NAMESPACES = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, WeakReference<String>> PATHS = new ConcurrentHashMap<>();
+    private static final AtomicReferenceArray<String> PATHS = new AtomicReferenceArray<>(PATH_SLOTS);
     private static final AtomicLong HITS = new AtomicLong();
 
     private GluonStringDedup() {}
@@ -48,31 +51,15 @@ public final class GluonStringDedup {
         if (s == null || s.isEmpty()) {
             return s;
         }
-        WeakReference<String> ref = PATHS.get(s);
-        if (ref != null) {
-            String existing = ref.get();
-            if (existing != null) {
-                if (existing != s) {
-                    HITS.incrementAndGet();
-                }
-                return existing;
+        int slot = s.hashCode() & PATH_MASK;
+        String existing = PATHS.get(slot);
+        if (existing != null && existing.equals(s)) {
+            if (existing != s) {
+                HITS.incrementAndGet();
             }
-            PATHS.remove(s, ref);
+            return existing;
         }
-        if (PATHS.size() >= MAX_PATHS) {
-            PATHS.clear();
-        }
-        WeakReference<String> created = new WeakReference<>(s);
-        WeakReference<String> racedRef = PATHS.putIfAbsent(s, created);
-        if (racedRef != null) {
-            String existing = racedRef.get();
-            if (existing != null) {
-                if (existing != s) {
-                    HITS.incrementAndGet();
-                }
-                return existing;
-            }
-        }
+        PATHS.lazySet(slot, s);
         return s;
     }
 
@@ -82,7 +69,9 @@ public final class GluonStringDedup {
 
     public static void clear() {
         NAMESPACES.clear();
-        PATHS.clear();
+        for (int i = 0; i < PATH_SLOTS; i++) {
+            PATHS.lazySet(i, null);
+        }
         HITS.set(0L);
     }
 }

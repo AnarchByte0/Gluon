@@ -10,6 +10,8 @@
     "BlockStateBaseMixin",
     "PalettedContainerMixin",
     "DataLayerMixin",
+    "ClientboundLevelChunkPacketDataMixin",
+    "LevelChunkMixin",
     "CompressionDecoderMixin",
     "CompressionEncoderMixin",
     "StreamCryptoUtilsMixin",
