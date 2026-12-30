@@ -21,6 +21,20 @@ import java.util.function.Predicate;
  */
 public final class GluonRuntime {
     private static final GluonRuntime INSTANCE = new GluonRuntime();
+    private static final boolean CLIENT_SIDE = detectClientSide();
+
+    private static boolean detectClientSide() {
+        try {
+            Class.forName("net.minecraft.client.Minecraft");
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isClientSide() {
+        return CLIENT_SIDE;
+    }
 
     private volatile GluonConfig config = new GluonConfig();
     private volatile GluonCompatDetector.CompatReport compatReport = GluonCompatDetector.CompatReport.EMPTY;

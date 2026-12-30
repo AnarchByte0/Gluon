@@ -43,6 +43,11 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
 
     @Unique
     private void gluonRegisterIfNeeded() {
+        // Off-heap light swap is unsafe on client: mesher may observe null data
+        // / race with compression. Keep enabled for dedicated server only.
+        if (GluonRuntime.isClientSide()) {
+            return;
+        }
         if (!this.gluonRegistered
                 && (Object) this.getClass() == DataLayer.class
                 && this.data != null
@@ -187,6 +192,13 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
     @Override
     public void gluonMarkCompressed(long handle, long expectedAccessMs) {
         if (handle == 0L) {
+            return;
+        }
+        if (GluonRuntime.isClientSide()) {
+            GluonNative api = GluonRuntime.get().nativeApi();
+            if (api != null) {
+                api.freeSection(handle);
+            }
             return;
         }
         GluonNative api = GluonRuntime.get().nativeApi();

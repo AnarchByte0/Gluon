@@ -103,6 +103,11 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
 
     @Unique
     private void gluonRegisterIfNeeded() {
+        // Off-heap ZeroBitStorage swap is unsafe on client: mesher/renderer can
+        // observe the placeholder storage lock-free and read all palette[0].
+        if (GluonRuntime.isClientSide()) {
+            return;
+        }
         if (!this.gluonRegistered && GLUON_REFLECT_OK && gluonEstimateRawBytes() > 0) {
             this.gluonRegistered = true;
             GluonRuntime.get().sweeper().register(this);
@@ -271,6 +276,13 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
     @Override
     public void gluonMarkCompressed(long handle, long expectedAccessMs) {
         if (handle == 0L || !GLUON_REFLECT_OK) {
+            return;
+        }
+        if (GluonRuntime.isClientSide()) {
+            GluonNative api = GluonRuntime.get().nativeApi();
+            if (api != null) {
+                api.freeSection(handle);
+            }
             return;
         }
         GluonNative api = GluonRuntime.get().nativeApi();

@@ -48,6 +48,9 @@ public final class GluonSmokeTest {
         testStateCacheDedup();
         testStringAndClientDedup();
 
+        // 1c. Client-side off-heap guard + GLFS stats reason counters.
+        testClientSideGuardAndGlfsStats();
+
         // 2. Silent Java fallback when native library is missing.
         Path emptyDir = Files.createTempDirectory("gluon-fallback-test");
         System.setProperty("gluon.native.path", emptyDir.resolve("nonexistent.dll").toString());
@@ -365,6 +368,32 @@ public final class GluonSmokeTest {
         }
         GluonNbtStringDedup.clear();
         System.out.println("[ok] Identifier, NBT StringTag & client BakedQuad/MaterialInfo deduplication");
+    }
+
+    private static void testClientSideGuardAndGlfsStats() {
+        // In smoke-test JVM there is no Minecraft client class, so this must be false.
+        if (GluonRuntime.isClientSide()) {
+            throw new AssertionError("isClientSide() should be false in smoke test JVM");
+        }
+
+        dev.gluon.opt.stats.GluonStats stats = new dev.gluon.opt.stats.GluonStats();
+        stats.recordGlfsExtractFail();
+        stats.recordGlfsDecodeFail();
+        stats.recordGlfsBuildFail();
+        stats.recordGlfsStashFail();
+        stats.recordGlfsRawEmpty();
+        stats.recordGlfsOk();
+        String report = stats.formatReport(
+                true,
+                "",
+                new dev.gluon.opt.nativeapi.GluonNative.StatsSnapshot(0, 0, 0.0, 0.0, 0, 0, 0, 0),
+                0.37,
+                "NORMAL");
+        if (!report.contains("glfs=1") || !report.contains("glfsFb=5")
+                || !report.contains("glfsWhy=R1/E1/D1/B1/S1")) {
+            throw new AssertionError("GLFS stats reason counters missing: " + report);
+        }
+        System.out.println("[ok] Client-side guard + GLFS stats reason counters");
     }
 
     private static void testCompatDetector() {
