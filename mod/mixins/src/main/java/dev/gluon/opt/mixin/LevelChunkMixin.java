@@ -1,6 +1,7 @@
 package dev.gluon.opt.mixin;
 
 import dev.gluon.opt.GluonRuntime;
+import dev.gluon.opt.api.GluonLocalChunkPacket;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
 import net.minecraft.world.level.chunk.ChunkAccess;

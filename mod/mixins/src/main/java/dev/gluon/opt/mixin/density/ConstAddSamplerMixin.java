@@ -1,5 +1,7 @@
 package dev.gluon.opt.mixin.density;
 
+import dev.gluon.opt.density.GluonDensityOps;
+
 import dev.gluon.opt.nativeapi.GluonNative;
 import net.minecraft.world.level.levelgen.densityfunction.DensityBuffer;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;

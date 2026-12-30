@@ -1,4 +1,4 @@
-package dev.gluon.opt.mixin.glfs;
+package dev.gluon.opt.glfs;
 
 import net.minecraft.nbt.CompoundTag;
 

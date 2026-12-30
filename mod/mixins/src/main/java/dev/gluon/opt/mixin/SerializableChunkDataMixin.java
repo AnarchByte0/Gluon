@@ -1,8 +1,8 @@
 package dev.gluon.opt.mixin;
 
 import dev.gluon.opt.GluonRuntime;
-import dev.gluon.opt.mixin.glfs.GluonGlfs;
-import dev.gluon.opt.mixin.glfs.GluonGlfsStash;
+import dev.gluon.opt.glfs.GluonGlfs;
+import dev.gluon.opt.glfs.GluonGlfsStash;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;

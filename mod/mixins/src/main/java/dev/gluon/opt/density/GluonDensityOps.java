@@ -1,4 +1,4 @@
-package dev.gluon.opt.mixin.density;
+package dev.gluon.opt.density;
 
 import dev.gluon.opt.GluonRuntime;
 import dev.gluon.opt.nativeapi.GluonNative;

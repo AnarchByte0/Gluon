@@ -1,4 +1,4 @@
-package dev.gluon.opt.mixin;
+package dev.gluon.opt.api;
 
 import net.minecraft.world.level.chunk.LevelChunkSection;
 

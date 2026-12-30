@@ -1,4 +1,4 @@
-package dev.gluon.opt.mixin.glfs;
+package dev.gluon.opt.glfs;
 
 import com.mojang.serialization.DataResult;
 import net.minecraft.core.Holder;
