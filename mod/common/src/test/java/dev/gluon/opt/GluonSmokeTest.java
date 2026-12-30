@@ -8,6 +8,7 @@ import dev.gluon.opt.nativeapi.MemorySegmentDataInput;
 import dev.gluon.opt.section.GluonBitStorageDedup;
 import dev.gluon.opt.section.GluonLightDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
+import dev.gluon.opt.section.GluonStateCacheDedup;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -38,9 +39,10 @@ public final class GluonSmokeTest {
         // 1. Mod compatibility auto-detection unit checks.
         testCompatDetector();
 
-        // 1b. Copy-on-Write BitStorage & Light deduplication checks.
+        // 1b. Copy-on-Write BitStorage, Light, and BlockState cache deduplication checks.
         testBitStorageCowDedup();
         testLightCowDedup();
+        testStateCacheDedup();
 
         // 2. Silent Java fallback when native library is missing.
         Path emptyDir = Files.createTempDirectory("gluon-fallback-test");
@@ -289,6 +291,29 @@ public final class GluonSmokeTest {
         System.out.println("[ok] CoW Light deduplication + homogenous counter");
     }
 
+    private static void testStateCacheDedup() {
+        GluonStateCacheDedup.clear();
+        Object c1 = new Object();
+        Object c2 = new Object();
+        Object c3 = new Object();
+        Object r1 = GluonStateCacheDedup.internCache("k1", c1);
+        Object r2 = GluonStateCacheDedup.internCache("k1", c2);
+        Object r3 = GluonStateCacheDedup.internCache("k2", c3);
+        if (r1 != c1 || r2 != c1 || r3 != c3 || GluonStateCacheDedup.cacheHits() != 1) {
+            throw new AssertionError("State cache dedup check failed (hits=" + GluonStateCacheDedup.cacheHits() + ")");
+        }
+        String[] f1 = {"a"};
+        String[] f2 = {"a"};
+        if (GluonStateCacheDedup.internFaces("f1", f1) != f1
+                || GluonStateCacheDedup.internFaces("f1", f2) != f1
+                || GluonStateCacheDedup.facesHits() != 1
+                || GluonStateCacheDedup.totalHits() != 2) {
+            throw new AssertionError("Faces dedup check failed");
+        }
+        GluonStateCacheDedup.clear();
+        System.out.println("[ok] State cache & occlusion faces deduplication");
+    }
+
     private static void testCompatDetector() {
         GluonConfig cfg = new GluonConfig();
         cfg.networkCodecEnabled = true;
@@ -296,7 +321,8 @@ public final class GluonSmokeTest {
         var report = GluonCompatDetector.apply(cfg, id ->
                 id.equals("c2me") || id.equals("krypton") || id.equals("scalablelux")
                         || id.equals("sodium") || id.equals("lithium") || id.equals("ferritecore"));
-        if (cfg.anvilIoEnabled || cfg.networkCodecEnabled || cfg.networkCryptoEnabled || cfg.lightOffheapEnabled) {
+        if (cfg.anvilIoEnabled || cfg.networkCodecEnabled || cfg.networkCryptoEnabled || cfg.lightOffheapEnabled
+                || cfg.stripThreadingDetector || cfg.dedupBlockStateCache) {
             throw new AssertionError("Expected conflicting modules to be auto-disabled: " + report);
         }
         if (!cfg.sectionOffheapEnabled) {

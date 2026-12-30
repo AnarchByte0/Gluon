@@ -37,11 +37,17 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
     @Unique
     private volatile boolean gluonCowShared = false;
     @Unique
+    private volatile boolean gluonRegistered = false;
+    @Unique
     private volatile long gluonLastAccessMs = System.currentTimeMillis();
 
-    @Inject(method = "<init>*", at = @At("RETURN"))
-    private void gluon$registerOnConstruct(CallbackInfo ci) {
-        if ((Object) this.getClass() == DataLayer.class && GluonRuntime.get().config().lightOffheapEnabled) {
+    @Unique
+    private void gluonRegisterIfNeeded() {
+        if (!this.gluonRegistered
+                && (Object) this.getClass() == DataLayer.class
+                && this.data != null
+                && GluonRuntime.get().config().lightOffheapEnabled) {
+            this.gluonRegistered = true;
             GluonRuntime.get().sweeper().register(this);
         }
     }
@@ -77,6 +83,7 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
             this.data = GluonLightDedup.intern(d);
             this.gluonCowShared = true;
         }
+        gluonRegisterIfNeeded();
     }
 
     @Unique
@@ -132,7 +139,8 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
                 runtime.sweeper().untrackCompressed(handle);
                 api.freeSection(handle);
                 this.gluonHandle = 0L;
-                runtime.sweeper().register(this);
+                this.gluonRegistered = false;
+                gluonRegisterIfNeeded();
             } catch (Throwable t) {
                 runtime.stats().recordSectionFallback();
             }
@@ -194,6 +202,7 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
             }
             this.data = null;
             this.gluonHandle = handle;
+            this.gluonRegistered = false;
         }
     }
 
@@ -206,6 +215,11 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
     private void gluon$onGetData(CallbackInfoReturnable<byte[]> cir) {
         gluonEnsureDecompressed();
         gluonEnsureMutable();
+    }
+
+    @Inject(method = "getData()[B", at = @At("RETURN"))
+    private void gluon$afterGetData(CallbackInfoReturnable<byte[]> cir) {
+        gluonRegisterIfNeeded();
     }
 
     @Inject(method = "copy()Lnet/minecraft/world/level/chunk/DataLayer;", at = @At("HEAD"), cancellable = true)
@@ -237,7 +251,7 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
                     api.freeSection(handle);
                 }
                 this.gluonHandle = 0L;
-                runtime.sweeper().register(this);
+                this.gluonRegistered = false;
             }
         }
     }

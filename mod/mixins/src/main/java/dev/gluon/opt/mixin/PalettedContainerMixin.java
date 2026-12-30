@@ -6,9 +6,13 @@ import dev.gluon.opt.section.GluonBitStorageDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 import net.minecraft.util.BitStorage;
 import net.minecraft.util.SimpleBitStorage;
+import net.minecraft.util.ThreadingDetector;
 import net.minecraft.util.ZeroBitStorage;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -76,10 +80,20 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
         GLUON_DATA_CTOR = ctor;
     }
 
+    @Shadow
+    @Final
+    @Mutable
+    private ThreadingDetector threadingDetector;
+
+    @Unique
+    private static final ThreadingDetector GLUON_SHARED_DETECTOR = new ThreadingDetector("GluonShared");
+
     @Unique
     private volatile long gluonHandle = 0L;
     @Unique
     private volatile boolean gluonCowShared = false;
+    @Unique
+    private volatile boolean gluonRegistered = false;
     @Unique
     private volatile long gluonLastAccessMs = System.currentTimeMillis();
     @Unique
@@ -87,10 +101,33 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
     @Unique
     private int gluonSize = 0;
 
+    @Unique
+    private void gluonRegisterIfNeeded() {
+        if (!this.gluonRegistered && GLUON_REFLECT_OK && gluonEstimateRawBytes() > 0) {
+            this.gluonRegistered = true;
+            GluonRuntime.get().sweeper().register(this);
+        }
+    }
+
     @Inject(method = "<init>*", at = @At("RETURN"))
     private void gluon$registerOnConstruct(CallbackInfo ci) {
-        if (GLUON_REFLECT_OK) {
-            GluonRuntime.get().sweeper().register(this);
+        if (GluonRuntime.get().config().stripThreadingDetector) {
+            this.threadingDetector = GLUON_SHARED_DETECTOR;
+        }
+        gluonRegisterIfNeeded();
+    }
+
+    @Inject(method = "acquire()V", at = @At("HEAD"), cancellable = true)
+    private void gluon$skipAcquire(CallbackInfo ci) {
+        if (GluonRuntime.get().config().stripThreadingDetector) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "release()V", at = @At("HEAD"), cancellable = true)
+    private void gluon$skipRelease(CallbackInfo ci) {
+        if (GluonRuntime.get().config().stripThreadingDetector) {
+            ci.cancel();
         }
     }
 
@@ -151,7 +188,8 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
                 api.freeSection(handle);
                 this.gluonHandle = 0L;
                 this.gluonCowShared = false;
-                runtime.sweeper().register(this);
+                this.gluonRegistered = false;
+                gluonRegisterIfNeeded();
             } catch (Throwable t) {
                 runtime.stats().recordSectionFallback();
             }
@@ -256,6 +294,7 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
                 Object nextData = GLUON_DATA_CTOR.newInstance(cfg, new ZeroBitStorage(this.gluonSize), palette);
                 GLUON_DATA_FIELD.set(this, nextData);
                 this.gluonHandle = handle;
+                this.gluonRegistered = false;
             } catch (Throwable t) {
                 if (api != null) {
                     api.freeSection(handle);
@@ -340,6 +379,11 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
         gluonEnsureMutable();
     }
 
+    @Inject(method = "onResize(ILjava/lang/Object;)I", at = @At("RETURN"))
+    private void gluon$afterResize(int bits, Object value, CallbackInfoReturnable<Integer> cir) {
+        gluonRegisterIfNeeded();
+    }
+
     @Inject(method = "getAndSet(IIILjava/lang/Object;)Ljava/lang/Object;", at = @At("HEAD"))
     private void gluon$onGetAndSet(int x, int y, int z, Object value, CallbackInfoReturnable<?> cir) {
         gluonEnsureDecompressed();
@@ -384,6 +428,7 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
     @Inject(method = "read(Lnet/minecraft/network/FriendlyByteBuf;)V", at = @At("RETURN"))
     private void gluon$afterRead(CallbackInfo ci) {
         gluonTryInternStorage();
+        gluonRegisterIfNeeded();
     }
 
     @Inject(method = "write(Lnet/minecraft/network/FriendlyByteBuf;)V", at = @At("HEAD"))

@@ -206,8 +206,13 @@ def run_server(
 
     rss_final = get_rss_mb(proc.pid)
     rss_peak = max(rss_samples, default=rss_final)
+    try:
+        subprocess.run(["jcmd", str(proc.pid), "GC.run"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        time.sleep(1.5)
+    except Exception:
+        pass
     heap_used_mb = get_heap_used_mb(proc.pid)
-    heap_str = f", heap_used={heap_used_mb:.1f} MB" if heap_used_mb is not None else ""
+    heap_str = f", live_heap={heap_used_mb:.1f} MB" if heap_used_mb is not None else ""
     print(f"[{label}] RSS final={rss_final:.1f} MB, peak={rss_peak:.1f} MB{heap_str}")
 
     send("save-all")

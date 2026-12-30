@@ -6,6 +6,7 @@
   "mixins": [
     "RegionFileStorageMixin",
     "RegionFileVersionMixin",
+    "BlockStateBaseMixin",
     "PalettedContainerMixin",
     "DataLayerMixin",
     "CompressionDecoderMixin",

@@ -84,6 +84,12 @@ public final class GluonCompatDetector {
         for (String id : COMPAT_INFO_IDS) {
             if (safeIsLoaded(isModLoaded, id)) {
                 detected.add(id);
+                if (id.equals("ferritecore") && cfg.autoCompatEnabled
+                        && (cfg.stripThreadingDetector || cfg.dedupBlockStateCache)) {
+                    cfg.stripThreadingDetector = false;
+                    cfg.dedupBlockStateCache = false;
+                    disabled.add("state_dedup(ferritecore)");
+                }
             }
         }
 

@@ -17,6 +17,8 @@ public final class GluonConfig {
     public boolean sectionOffheapEnabled = true;
     public boolean lightOffheapEnabled = true;
     public boolean cowDedupEnabled = true;
+    public boolean stripThreadingDetector = true;
+    public boolean dedupBlockStateCache = true;
     public boolean autoCompatEnabled = true;
     public boolean adaptiveMemoryEnabled = true;
     public boolean networkCodecEnabled = true;
@@ -44,6 +46,8 @@ public final class GluonConfig {
                 cfg.sectionOffheapEnabled = getBool(props, "section_offheap_enabled", cfg.sectionOffheapEnabled);
                 cfg.lightOffheapEnabled = getBool(props, "light_offheap_enabled", cfg.lightOffheapEnabled);
                 cfg.cowDedupEnabled = getBool(props, "cow_dedup_enabled", cfg.cowDedupEnabled);
+                cfg.stripThreadingDetector = getBool(props, "strip_threading_detector", cfg.stripThreadingDetector);
+                cfg.dedupBlockStateCache = getBool(props, "dedup_blockstate_cache", cfg.dedupBlockStateCache);
                 cfg.autoCompatEnabled = getBool(props, "auto_compat_enabled", cfg.autoCompatEnabled);
                 cfg.adaptiveMemoryEnabled = getBool(props, "adaptive_memory_enabled", cfg.adaptiveMemoryEnabled);
                 cfg.networkCodecEnabled = getBool(props, "network_codec_enabled", cfg.networkCodecEnabled);
@@ -80,6 +84,8 @@ public final class GluonConfig {
             props.setProperty("section_offheap_enabled", Boolean.toString(sectionOffheapEnabled));
             props.setProperty("light_offheap_enabled", Boolean.toString(lightOffheapEnabled));
             props.setProperty("cow_dedup_enabled", Boolean.toString(cowDedupEnabled));
+            props.setProperty("strip_threading_detector", Boolean.toString(stripThreadingDetector));
+            props.setProperty("dedup_blockstate_cache", Boolean.toString(dedupBlockStateCache));
             props.setProperty("auto_compat_enabled", Boolean.toString(autoCompatEnabled));
             props.setProperty("adaptive_memory_enabled", Boolean.toString(adaptiveMemoryEnabled));
             props.setProperty("network_codec_enabled", Boolean.toString(networkCodecEnabled));
