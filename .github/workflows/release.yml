@@ -1,10 +1,15 @@
-name: Gluon Release
+name: Release Gluon
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label when run manually (without leading 'v')"
+        required: false
+        default: "0.8.0"
 
 permissions:
   contents: write
@@ -12,7 +17,7 @@ permissions:
 jobs:
   rust-check:
     name: Rust fmt / clippy / test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,34 +31,50 @@ jobs:
   build-natives:
     name: Build native (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows-x86_64
             os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
             lib: gluon_ffi.dll
+          - platform: windows-aarch64
+            os: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            lib: gluon_ffi.dll
+            experimental: true
           - platform: linux-x86_64
-            os: ubuntu-latest
+            os: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
             lib: libgluon_ffi.so
           - platform: linux-aarch64
             os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
             lib: libgluon_ffi.so
           - platform: macos-aarch64
             os: macos-latest
+            rust_target: aarch64-apple-darwin
+            lib: libgluon_ffi.dylib
+          - platform: macos-x86_64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
             lib: libgluon_ffi.dylib
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform }}
-      - run: cargo build --release -p gluon-ffi
+          key: ${{ matrix.platform }}-${{ matrix.rust_target }}
+      - run: cargo build --release -p gluon-ffi --target ${{ matrix.rust_target }}
       - name: Stage native library
         shell: bash
         run: |
           mkdir -p "natives/${{ matrix.platform }}"
-          cp "target/release/${{ matrix.lib }}" "natives/${{ matrix.platform }}/${{ matrix.lib }}"
+          cp "target/${{ matrix.rust_target }}/release/${{ matrix.lib }}" "natives/${{ matrix.platform }}/${{ matrix.lib }}"
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.platform }}
@@ -62,13 +83,17 @@ jobs:
   release-mod:
     name: Build universal JAR & publish Release
     needs: [rust-check, build-natives]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "25"
+      - uses: actions/cache@v4
+        with:
+          path: .cache/gluon-java-deps
+          key: gluon-java-deps-26.4.1
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
@@ -77,15 +102,18 @@ jobs:
       - name: Build unified Fabric + NeoForge JAR
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            VERSION="0.8.0"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version || '0.8.0' }}"
           fi
           python3 scripts/build_mods.py \
             --version "$VERSION" \
             --mc-version 26.4.1 \
             --native-dir natives \
             --out-dir mod/build/libs
+          (cd mod/build/libs && sha256sum gluon-*.jar > SHA256SUMS.txt)
+          ls -lh mod/build/libs/
       - name: Compile and run GluonSmokeTest
         run: |
           mkdir -p mod/build/test-classes
@@ -93,9 +121,60 @@ jobs:
             $(find mod/common/src/main/java mod/common/src/test/java -name '*.java')
           java --enable-native-access=ALL-UNNAMED -cp mod/build/test-classes \
             dev.gluon.opt.GluonSmokeTest natives/linux-x86_64/libgluon_ffi.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gluon-mod-jar
+          path: |
+            mod/build/libs/gluon-*.jar
+            mod/build/libs/SHA256SUMS.txt
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: mod/build/libs/*.jar
+          files: |
+            mod/build/libs/gluon-*.jar
+            mod/build/libs/SHA256SUMS.txt
+
+  publish-modrinth:
+    name: Publish to Modrinth (optional)
+    needs: [release-mod]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gluon-mod-jar
+          path: dist
+      - name: Compute version labels
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          VTYPE="release"
+          case "$VER" in
+            *-beta*)  VTYPE="beta" ;;
+            *-alpha*) VTYPE="alpha" ;;
+          esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "VTYPE=$VTYPE" >> "$GITHUB_ENV"
+      - name: Publish to Modrinth (MC 26.4.1)
+        if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          name: Gluon 26.4.1-${{ env.VER }}
+          version: 26.4.1-${{ env.VER }}
+          version-type: ${{ env.VTYPE }}
+          game-versions: |
+            26.4.1
+          loaders: |
+            fabric
+            neoforge
+          files: dist/gluon-*.jar
+      - name: Skip Modrinth when secret is not configured
+        if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
+        run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
