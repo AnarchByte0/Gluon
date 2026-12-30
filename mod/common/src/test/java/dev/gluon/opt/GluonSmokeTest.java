@@ -192,6 +192,7 @@ public final class GluonSmokeTest {
         long[] warmHandles = api.storeSectionsBatch(78L, new byte[][]{pattern});
         long beforeBytes = api.getStats().offHeapCompressedBytes();
         int promoted = api.promoteColdSections(78L, 0L, 16);
+        api.promoteColdSectionsAsync(78L, 0L, 16);
         long afterBytes = api.getStats().offHeapCompressedBytes();
         if (promoted != 1 || api.getStats().coldSections() != 2 || afterBytes >= beforeBytes) {
             throw new AssertionError("Expected promoteColdSections to shrink bytes (before=" + beforeBytes + ", after=" + afterBytes + ", promoted=" + promoted + ")");

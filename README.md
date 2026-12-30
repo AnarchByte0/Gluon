@@ -2,15 +2,15 @@
 
 Cross-loader (**Fabric + NeoForge**) optimization mod for **Minecraft: Java Edition 26.4.1+** (built-in Vulkan 1.3 renderer untouched) powered by a safe **Rust `cdylib`** core via the **Java 25 FFM API (`java.lang.foreign`)**.
 
-## Key Features (v0.7.0)
+## Key Features (v0.8.0)
 - **Zero-copy `.mca` / `.mcc` Reader (`RegionFileStorageMixin` + `MemorySegmentDataInput`)**:
-  - Rust `.mca`/`.mcc` reader with `Arc<[u8; 8192]>` cached headers, bounded open-file handles, lock-free decompression, and a dual-pool bounded `4 MiB` async prefetcher (`io_pool` reads compressed neighbor batches, `rayon` `cpu_pool` decompresses in parallel; auto-evicted after 5s idle).
+  - Rust `.mca`/`.mcc` reader with `Arc<[u8; 8192]>` cached headers, bounded open-file handles, lock-free decompression, and a predictive directional dual-pool `4 MiB` async prefetcher (tracks travel vector `(vx, vz)`, `io_pool` reads neighbor batches, `rayon` `cpu_pool` decompresses in parallel; auto-evicted after 5s idle).
   - Feeds `NbtIo.read` directly from off-heap memory (zero `byte[]` / `DataInputStream` allocation) with a 512-slot per-thread ASCII string intern cache.
 - **Accelerated Auto-Save (`RegionFileVersionMixin` + `GluonZlibOutputStream`)**:
   - Compresses standard DEFLATE/zlib (`.mca` `id == 2`) chunk writes via Rust `zlib-rs` while keeping the on-disk format 100% vanilla-compatible.
 - **Tiered Off-Heap Sections & Light (`PalettedContainerMixin` + `DataLayerMixin`)**:
   - Zero-allocation sweeper copies idle `SimpleBitStorage` and vanilla `DataLayer` (exact class check) arrays straight into Rust's off-heap `SectionStore`.
-  - **Warm (LZ4)** → **Cold (Zstd + trained 16 KiB dictionary)** with **content-addressed deduplication** (`FxHasher` + exact byte equality).
+  - **Warm (LZ4)** → **Cold (Zstd + trained 16 KiB dictionary)** with **non-blocking background promotion (`gluon_section_promote_cold_async` on `rayon`)** and **content-addressed deduplication** (`FxHasher` + exact byte equality).
   - **Copy-on-Write `GluonBitStorageDedup` & `GluonLightDedup`**: shares identical `long[]` arrays (on network `read`/`write`, disk `unpack`, and `copy`) and identical `byte[2048]` light arrays across chunks and singleplayer server↔client with zero extra heap until mutated.
   - **Homogenous `DataLayer` Compaction**: immediately collapses uniform `byte[2048]` light nibble arrays to `defaultValue` + `data = null` (`lightCompact` counter in `/gluonstats`).
   - **`BlockStateBase$Cache` & `occlusionShapesByFace` Deduplication (`BlockStateBaseMixin` + `GluonStateCacheDedup`)**: collapses duplicate immutable block-state caches and face occlusion arrays by exact AABB value equality (`stateDedup` counter in `/gluonstats`; auto-disabled alongside `ferritecore`).
@@ -41,7 +41,7 @@ Cross-loader (**Fabric + NeoForge**) optimization mod for **Minecraft: Java Edit
 Live telemetry: `.mca` I/O **`0.04 ms/chunk` (`2,644 ops`)**, `7,560` off-heap sections (`cold=393`, `ratio=3.45x`), **`nbtStr=568,377`**, **`idDedup=540,411`**, **`stateDedup=60,279`**, **`cow=2,633`**, **`lightCompact=1,130`**, `fallbacks=0`.
 
 ## Running & Recommended JVM Flags (Java 25)
-1. Place `gluon-0.7.0+mc26.4.1.jar` in your Fabric or NeoForge 26.4.1 `mods/` folder.
+1. Place `gluon-0.8.0+mc26.4.1.jar` in your Fabric or NeoForge 26.4.1 `mods/` folder.
 2. Recommended JVM flags:
    ```
    -XX:+UseCompactObjectHeaders --enable-native-access=ALL-UNNAMED
@@ -78,7 +78,7 @@ Live telemetry: `.mca` I/O **`0.04 ms/chunk` (`2,644 ops`)**, `7,560` off-heap s
 ## Building
 ```powershell
 cargo build --release -p gluon-ffi
-python scripts/build_mods.py --version 0.7.0 --mc-version 26.4.1 --native-lib target/release/gluon_ffi.dll --out-dir mod/build/libs
+python scripts/build_mods.py --version 0.8.0 --mc-version 26.4.1 --native-lib target/release/gluon_ffi.dll --out-dir mod/build/libs
 ```
 
 Multi-platform CI builds (`windows-x86_64`, `linux-x86_64` with `mimalloc/local_dynamic_tls`, `linux-aarch64`, `macos-aarch64`) are configured in `.github/workflows/ci.yml`, and tagged releases (`v*`) are published automatically via `.github/workflows/release.yml`.

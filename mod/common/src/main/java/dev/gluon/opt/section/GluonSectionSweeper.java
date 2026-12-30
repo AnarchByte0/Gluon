@@ -230,7 +230,7 @@ public final class GluonSectionSweeper {
         }
 
         if (!skipPromote) {
-            api.promoteColdSections(worldId, promoteMinAge, promoteBatch);
+            api.promoteColdSectionsAsync(worldId, promoteMinAge, promoteBatch);
         }
         return offloaded;
     }

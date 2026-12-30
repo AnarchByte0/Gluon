@@ -146,6 +146,7 @@ public final class GluonNative {
     private final MethodHandle sectionStoreBatch;
     private final MethodHandle sectionStoreBatchTiered;
     private final MethodHandle sectionPromoteCold;
+    private final MethodHandle sectionPromoteColdAsync;
     private final MethodHandle sectionLoad;
     private final MethodHandle sectionFree;
     private final MethodHandle sectionClearWorld;
@@ -197,6 +198,13 @@ public final class GluonNative {
                         ValueLayout.JAVA_LONG,
                         ValueLayout.JAVA_INT,
                         ValueLayout.ADDRESS));
+        this.sectionPromoteColdAsync = lookup.find("gluon_section_promote_cold_async")
+                .map(sym -> linker.downcallHandle(sym, FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_LONG,
+                        ValueLayout.JAVA_LONG,
+                        ValueLayout.JAVA_INT)))
+                .orElse(null);
         this.sectionLoad = downcall("gluon_section_load",
                 FunctionDescriptor.of(
                         ValueLayout.JAVA_INT,
@@ -447,6 +455,21 @@ public final class GluonNative {
             return s.outLen.get(ValueLayout.JAVA_INT, 0);
         } catch (Throwable t) {
             return 0;
+        }
+    }
+
+    public void promoteColdSectionsAsync(long worldId, long minAgeMs, int maxBatch) {
+        if (maxBatch <= 0) {
+            return;
+        }
+        if (sectionPromoteColdAsync == null) {
+            promoteColdSections(worldId, minAgeMs, maxBatch);
+            return;
+        }
+        try {
+            int ignored = (int) sectionPromoteColdAsync.invokeExact(worldId, minAgeMs, maxBatch);
+        } catch (Throwable ignored) {
+            // Non-fatal: background promotion is best-effort.
         }
     }
 

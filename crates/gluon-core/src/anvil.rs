@@ -296,6 +296,7 @@ struct PrefetchState {
     bytes: usize,
     entries: FxHashMap<(PathBuf, i32, i32), Vec<u8>>,
     scheduled_regions: FxHashSet<PathBuf>,
+    last_req: Option<(PathBuf, i32, i32)>,
 }
 
 fn prefetch_cache() -> &'static Mutex<PrefetchState> {
@@ -402,12 +403,21 @@ impl AnvilRegionReader {
     /// Schedules a one-shot non-blocking neighborhood prefetch around `(center_x, center_z)`
     /// on the dedicated I/O pool (never on `rayon`).
     pub fn schedule_prefetch(pools: &GluonPools, path: &Path, center_x: i32, center_z: i32) {
-        {
+        let dir = {
             let mut pf = prefetch_cache().lock();
+            let prev = pf
+                .last_req
+                .replace((path.to_path_buf(), center_x, center_z));
             if pf.bytes >= PREFETCH_MAX_BYTES || !pf.scheduled_regions.insert(path.to_path_buf()) {
                 return;
             }
-        }
+            match prev {
+                Some((p, px, pz)) if p == path => {
+                    ((center_x - px).clamp(-1, 1), (center_z - pz).clamp(-1, 1))
+                }
+                _ => (0, 0),
+            }
+        };
 
         let header = {
             let cache = header_cache().read();
@@ -417,27 +427,44 @@ impl AnvilRegionReader {
             return;
         };
 
-        let mut neighbors = Vec::new();
-        'outer: for dz in -3..=3 {
+        let mut neighbors = Vec::with_capacity(PREFETCH_MAX_NEIGHBORS);
+        let push_if_present = |neighbors: &mut Vec<(i32, i32)>, nx: i32, nz: i32| {
+            if neighbors.len() >= PREFETCH_MAX_NEIGHBORS
+                || !(0..32).contains(&nx)
+                || !(0..32).contains(&nz)
+                || (nx == center_x && nz == center_z)
+                || neighbors.contains(&(nx, nz))
+            {
+                return;
+            }
+            let slot = (nz as usize) * 32 + (nx as usize);
+            let off = slot * 4;
+            let has_chunk =
+                (header[off] | header[off + 1] | header[off + 2]) != 0 && header[off + 3] != 0;
+            if has_chunk {
+                neighbors.push((nx, nz));
+            }
+        };
+
+        // Predictive cone along movement direction (vx, vz) for elytra/fast travel.
+        let (vx, vz) = dir;
+        if vx != 0 || vz != 0 {
+            for step in 1..=4 {
+                for lat in -1..=1 {
+                    let (nx, nz) = if vx != 0 {
+                        (center_x + vx * step, center_z + vz * step + lat)
+                    } else {
+                        (center_x + lat, center_z + vz * step)
+                    };
+                    push_if_present(&mut neighbors, nx, nz);
+                }
+            }
+        }
+
+        // Fill remaining slots from the standard neighborhood ring.
+        for dz in -3..=3 {
             for dx in -3..=3 {
-                if dx == 0 && dz == 0 {
-                    continue;
-                }
-                let nx = center_x + dx;
-                let nz = center_z + dz;
-                if !(0..32).contains(&nx) || !(0..32).contains(&nz) {
-                    continue;
-                }
-                let slot = (nz as usize) * 32 + (nx as usize);
-                let off = slot * 4;
-                let has_chunk =
-                    (header[off] | header[off + 1] | header[off + 2]) != 0 && header[off + 3] != 0;
-                if has_chunk {
-                    neighbors.push((nx, nz));
-                    if neighbors.len() >= PREFETCH_MAX_NEIGHBORS {
-                        break 'outer;
-                    }
-                }
+                push_if_present(&mut neighbors, center_x + dx, center_z + dz);
             }
         }
         if neighbors.is_empty() {

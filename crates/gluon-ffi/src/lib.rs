@@ -9,7 +9,8 @@ pub mod status;
 
 use std::path::Path;
 use std::slice;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use gluon_core::anvil::AnvilRegionReader;
@@ -35,7 +36,8 @@ struct RuntimeState {
     ciphers: HandleTable<MinecraftCipher>,
 }
 
-static STATE: RwLock<Option<RuntimeState>> = RwLock::new(None);
+static STATE: RwLock<Option<Arc<RuntimeState>>> = RwLock::new(None);
+static PROMOTE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 /// C-ABI snapshot of runtime telemetry consumed by `/gluonstats`.
 #[repr(C)]
@@ -122,12 +124,12 @@ pub extern "C" fn gluon_init(cpu_threads: u32, io_threads: u32) -> i32 {
             Ok(p) => p,
             Err(_) => return GluonStatus::InvalidArg as i32,
         };
-        *guard = Some(RuntimeState {
+        *guard = Some(Arc::new(RuntimeState {
             pools,
             sections: SectionStore::new(),
             #[cfg(feature = "net")]
             ciphers: HandleTable::new(),
-        });
+        }));
         GluonStatus::Ok as i32
     })
 }
@@ -350,6 +352,45 @@ pub unsafe extern "C" fn gluon_section_promote_cold(
             }
             Err(status) => status as i32,
         }
+    })
+}
+
+/// Triggers non-blocking background Warm (LZ4) -> Cold (Zstd + dictionary) promotion
+/// on the `rayon` CPU pool. Uses a single-flight atomic guard so concurrent calls
+/// never pile up.
+#[unsafe(no_mangle)]
+pub extern "C" fn gluon_section_promote_cold_async(
+    world_id: u64,
+    min_age_ms: u64,
+    max_batch: u32,
+) -> i32 {
+    ffi_guard(|| {
+        AnvilRegionReader::evict_stale_prefetch(5_000);
+        if PROMOTE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return GluonStatus::Ok as i32;
+        }
+        let state = {
+            let guard = STATE
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.as_ref().map(Arc::clone)
+        };
+        let Some(state) = state else {
+            PROMOTE_IN_FLIGHT.store(false, Ordering::Release);
+            return GluonStatus::InvalidArg as i32;
+        };
+        let cpu = state.pools.cpu_arc();
+        cpu.spawn(move || {
+            let _ =
+                state
+                    .sections
+                    .promote_cold(&state.pools, world_id, min_age_ms, max_batch as usize);
+            PROMOTE_IN_FLIGHT.store(false, Ordering::Release);
+        });
+        GluonStatus::Ok as i32
     })
 }
 
