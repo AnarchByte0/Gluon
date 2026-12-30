@@ -6,7 +6,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
@@ -21,6 +23,7 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -28,15 +31,20 @@ import java.util.stream.LongStream;
 
 /**
  * Decodes Rust GLFS v2 buffers (see {@code extract_glfs_v2} in {@code nbt.rs}):
- * paletted sections in binary form plus the rest-of-chunk compound with an
- * emptied {@code sections} list. Everything is strictly validated here
- * (registry resolution, data-length sanity); any doubt returns empty so the
- * caller falls back to the vanilla path.
+ * block-state palettes + packed bit-storage are rebuilt directly, while biome
+ * compounds are passed through as raw NBT and decoded by the registry-bound
+ * vanilla biome codec. Everything is strictly validated; any failure returns
+ * empty so the caller falls back to the vanilla path.
  */
 public final class GluonGlfs {
     private static final int MAX_SECTIONS = 1024;
     private static final int MAX_PALETTE = 65536;
     private static final int MAX_DATA_LONGS = 8192;
+    /** 4096 block entries × 15 bits (global palette) = 960 longs; headroom. */
+    private static final int MAX_BLOCK_DATA_LONGS = 1024;
+
+    /** Last decode failure reason (diagnostics; cleared on success). */
+    public static volatile String lastDecodeError = null;
 
     private GluonGlfs() {
     }
@@ -44,7 +52,7 @@ public final class GluonGlfs {
     public record DecodedContainer(List<String> palette, long[] data) {
     }
 
-    public record DecodedSection(int y, DecodedContainer states, DecodedContainer biomes,
+    public record DecodedSection(int y, DecodedContainer states, byte[] biomeNbtPayload,
                                  byte[] blockLight, byte[] skyLight) {
     }
 
@@ -69,14 +77,14 @@ public final class GluonGlfs {
             for (int i = 0; i < sectionCount; i++) {
                 int y = buf.get();
                 int flags = buf.get() & 0xFF;
-                DecodedContainer states = (flags & 0x01) != 0 ? readContainer(buf, true) : null;
-                DecodedContainer biomes = (flags & 0x02) != 0 ? readContainer(buf, false) : null;
+                DecodedContainer states = (flags & 0x01) != 0 ? readContainer(buf) : null;
+                byte[] biomePayload = (flags & 0x02) != 0 ? readBytes(buf) : null;
                 byte[] blockLight = (flags & 0x04) != 0 ? readBytes(buf) : null;
                 byte[] skyLight = (flags & 0x08) != 0 ? readBytes(buf) : null;
                 if ((flags & 0x01) != 0 && (states == null || !validateStates(states))) {
                     return Optional.empty();
                 }
-                if ((flags & 0x02) != 0 && (biomes == null || !validateBiomes(biomes))) {
+                if (biomePayload != null && biomePayload.length < 1) {
                     return Optional.empty();
                 }
                 if (blockLight != null && blockLight.length != DataLayer.SIZE) {
@@ -85,7 +93,7 @@ public final class GluonGlfs {
                 if (skyLight != null && skyLight.length != DataLayer.SIZE) {
                     return Optional.empty();
                 }
-                sections.add(new DecodedSection(y, states, biomes, blockLight, skyLight));
+                sections.add(new DecodedSection(y, states, biomePayload, blockLight, skyLight));
             }
             int restLen = buf.getInt();
             if (restLen < 0 || restLen != buf.remaining()) {
@@ -93,17 +101,21 @@ public final class GluonGlfs {
             }
             byte[] restBytes = new byte[restLen];
             buf.get(restBytes);
-            CompoundTag restTag = NbtIo.read(new DataInputStream(new ByteArrayInputStream(restBytes)), NbtAccounter.unlimitedHeap());
+            CompoundTag restTag = NbtIo.read(
+                    new DataInputStream(new ByteArrayInputStream(restBytes)),
+                    NbtAccounter.unlimitedHeap());
             if (restTag == null) {
                 return Optional.empty();
             }
+            lastDecodeError = null;
             return Optional.of(new DecodedChunk(sections, restTag));
         } catch (RuntimeException | java.io.IOException e) {
+            lastDecodeError = e.getClass().getSimpleName() + ": " + e.getMessage();
             return Optional.empty();
         }
     }
 
-    private static DecodedContainer readContainer(ByteBuffer buf, boolean blocks) {
+    private static DecodedContainer readContainer(ByteBuffer buf) {
         int paletteLen = buf.getInt();
         if (paletteLen <= 0 || paletteLen > MAX_PALETTE) {
             throw new IllegalArgumentException("palette size out of range: " + paletteLen);
@@ -113,7 +125,7 @@ public final class GluonGlfs {
             int len = buf.getShort() & 0xFFFF;
             byte[] bytes = new byte[len];
             buf.get(bytes);
-            palette.add(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            palette.add(new String(bytes, StandardCharsets.UTF_8));
         }
         int hasData = buf.get() & 0xFF;
         long[] data = null;
@@ -135,14 +147,8 @@ public final class GluonGlfs {
         if (palette.size() > 1 && data == null) {
             throw new IllegalArgumentException("multi-entry palette without data");
         }
-        if (blocks && data != null) {
-            int n = data.length;
-            if (n != 256 && n != 320 && n != 384 && n != 448 && n != 512) {
-                throw new IllegalArgumentException("implausible block data length: " + n);
-            }
-        }
-        if (!blocks && data != null && (data.length < 1 || data.length > 64)) {
-            throw new IllegalArgumentException("implausible biome data length: " + data.length);
+        if (data != null && data.length > MAX_BLOCK_DATA_LONGS) {
+            throw new IllegalArgumentException("implausible block data length: " + data.length);
         }
         return new DecodedContainer(palette, data);
     }
@@ -164,35 +170,6 @@ public final class GluonGlfs {
             }
         }
         return true;
-    }
-
-    private static boolean validateBiomes(DecodedContainer container) {
-        // Syntax-only here (no level registry access on the storage thread);
-        // holders are resolved at build time in parse(), with vanilla reparse
-        // as the fallback if resolution fails there.
-        for (String entry : container.palette()) {
-            if (Identifier.tryParse(entry) == null) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Optional<Holder.Reference<net.minecraft.world.level.biome.Biome>> resolveBiomeHolder(Identifier id) {
-        try {
-            net.minecraft.core.Registry rawRegistry = BuiltInRegistries.REGISTRY;
-            net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> registry =
-                    (net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome>)
-                            rawRegistry.getValue(net.minecraft.core.registries.Registries.BIOME);
-            if (registry == null) {
-                return Optional.empty();
-            }
-            return registry.get(net.minecraft.resources.ResourceKey.create(
-                    net.minecraft.core.registries.Registries.BIOME, id));
-        } catch (RuntimeException e) {
-            return Optional.empty();
-        }
     }
 
     @SuppressWarnings("unchecked")
@@ -245,6 +222,65 @@ public final class GluonGlfs {
         return state.setValue(property, (Comparable) value);
     }
 
+    /** Rebuilds the block-state container from decoded palette + packed longs. */
+    public static Optional<PalettedContainer<BlockState>> buildBlockStates(
+            PalettedContainerFactory factory, DecodedContainer container) {
+        return buildBlockStates(factory.blockStatesStrategy(), container);
+    }
+
+    /** Strategy-level variant (usable without a biome registry). */
+    public static Optional<PalettedContainer<BlockState>> buildBlockStates(
+            net.minecraft.world.level.chunk.Strategy<BlockState> strategy,
+            DecodedContainer container) {
+        try {
+            List<BlockState> palette = new ArrayList<>(container.palette().size());
+            for (String entry : container.palette()) {
+                BlockState resolved = resolveBlockState(entry);
+                if (resolved == null) {
+                    return Optional.empty();
+                }
+                palette.add(resolved);
+            }
+            DataResult<PalettedContainer<BlockState>> unpacked = PalettedContainer.unpack(
+                    strategy,
+                    new PalettedContainerRO.PackedData<>(palette, storageOf(container.data())));
+            return unpacked.result();
+        } catch (RuntimeException e) {
+            lastDecodeError = "block unpack: " + e;
+            return Optional.empty();
+        }
+    }
+
+    /** Decodes the raw biome compound with the factory's registry-bound codec. */
+    @SuppressWarnings("unchecked")
+    public static Optional<PalettedContainerRO<Holder<Biome>>> buildBiomes(
+            PalettedContainerFactory factory, byte[] payload) {
+        if (payload == null || payload.length == 0) {
+            return Optional.of(factory.createForBiomes());
+        }
+        try {
+            // Wrap the bare compound payload as a named root compound:
+            // TAG_Compound(10), root name length 0, then the payload itself.
+            byte[] root = new byte[3 + payload.length];
+            root[0] = 10;
+            root[1] = 0;
+            root[2] = 0;
+            System.arraycopy(payload, 0, root, 3, payload.length);
+            CompoundTag tag = NbtIo.read(
+                    new DataInputStream(new ByteArrayInputStream(root)),
+                    NbtAccounter.unlimitedHeap());
+            if (tag == null) {
+                return Optional.empty();
+            }
+            DataResult<PalettedContainerRO<Holder<Biome>>> result =
+                    (DataResult<PalettedContainerRO<Holder<Biome>>>)
+                            (DataResult<?>) factory.biomeContainerCodec().parse(NbtOps.INSTANCE, tag);
+            return result.result();
+        } catch (Throwable t) {
+            return Optional.empty();
+        }
+    }
+
     /** Builds vanilla section data from decoded sections; empty on any failure. */
     public static Optional<List<SerializableChunkData.SectionData>> buildSectionData(
             PalettedContainerFactory factory, List<DecodedSection> sections) {
@@ -255,54 +291,25 @@ public final class GluonGlfs {
                 if (section.states() == null) {
                     states = factory.createForBlockStates();
                 } else {
-                    List<BlockState> palette = new ArrayList<>(section.states().palette().size());
-                    for (String entry : section.states().palette()) {
-                        BlockState resolved = resolveBlockState(entry);
-                        if (resolved == null) {
-                            return Optional.empty();
-                        }
-                        palette.add(resolved);
-                    }
-                    DataResult<PalettedContainer<BlockState>> unpacked = PalettedContainer.unpack(
-                            factory.blockStatesStrategy(),
-                            new PalettedContainerRO.PackedData<>(palette, storageOf(section.states().data())));
-                    if (unpacked.error().isPresent() || unpacked.result().isEmpty()) {
+                    Optional<PalettedContainer<BlockState>> built =
+                            buildBlockStates(factory, section.states());
+                    if (built.isEmpty()) {
                         return Optional.empty();
                     }
-                    states = unpacked.result().get();
+                    states = built.get();
                 }
 
-                PalettedContainerRO<Holder<net.minecraft.world.level.biome.Biome>> biomes;
-                if (section.biomes() == null) {
-                    biomes = factory.createForBiomes();
-                } else {
-                    List<Holder<net.minecraft.world.level.biome.Biome>> palette =
-                            new ArrayList<>(section.biomes().palette().size());
-                    for (String entry : section.biomes().palette()) {
-                        Identifier id = Identifier.tryParse(entry);
-                        if (id == null) {
-                            return Optional.empty();
-                        }
-                        Optional<Holder.Reference<net.minecraft.world.level.biome.Biome>> holder =
-                                resolveBiomeHolder(id);
-                        if (holder.isEmpty()) {
-                            return Optional.empty();
-                        }
-                        palette.add(holder.get());
-                    }
-                    DataResult<PalettedContainer<Holder<net.minecraft.world.level.biome.Biome>>> unpacked = PalettedContainer.unpack(
-                            factory.biomeStrategy(),
-                            new PalettedContainerRO.PackedData<>(palette, storageOf(section.biomes().data())));
-                    if (unpacked.error().isPresent() || unpacked.result().isEmpty()) {
-                        return Optional.empty();
-                    }
-                    biomes = unpacked.result().get();
+                Optional<PalettedContainerRO<Holder<Biome>>> biomes =
+                        buildBiomes(factory, section.biomeNbtPayload());
+                if (biomes.isEmpty()) {
+                    return Optional.empty();
                 }
 
-                LevelChunkSection chunkSection = new LevelChunkSection(states, biomes);
+                LevelChunkSection chunkSection = new LevelChunkSection(states, biomes.get());
                 DataLayer blockLight = section.blockLight() == null ? null : new DataLayer(section.blockLight());
                 DataLayer skyLight = section.skyLight() == null ? null : new DataLayer(section.skyLight());
-                out.add(new SerializableChunkData.SectionData(section.y(), chunkSection, blockLight, skyLight));
+                out.add(new SerializableChunkData.SectionData(
+                        section.y(), chunkSection, blockLight, skyLight));
             }
             return Optional.of(out);
         } catch (RuntimeException e) {

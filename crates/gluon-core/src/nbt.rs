@@ -727,7 +727,9 @@ struct DecodedContainer {
 struct DecodedSection<'a> {
     y: i8,
     block_states: Option<DecodedContainer>,
-    biomes: Option<DecodedContainer>,
+    /// Raw TAG_Compound payload (children + TAG_End) of the `biomes` entry;
+    /// Java decodes it with the registry-bound vanilla biome codec.
+    biomes_payload: &'a [u8],
     block_light: &'a [u8],
     sky_light: &'a [u8],
 }
@@ -743,12 +745,24 @@ fn decode_palette_entry(cur: &mut SliceCursor<'_>) -> Result<String> {
         }
         let key = cur.read_str_bytes()?;
         match (key, tag_id) {
-            (b"Name", 8) => {
+            // Vanilla 26.x palette entry name keys: `"Name"` (plain), `"id"`
+            // (entries carrying `Properties`), and `""` (global-form entries
+            // holding a single string child: `{"": "minecraft:stone"}`).
+            (b"Name", 8) | (b"id", 8) => {
                 let raw = cur.read_str_bytes()?;
                 name = Some(
                     String::from_utf8(raw.to_vec())
                         .map_err(|e| GluonError::Nbt(format!("palette name not utf8: {e}")))?,
                 );
+            }
+            (b"", 8) => {
+                let raw = cur.read_str_bytes()?;
+                if name.is_none() {
+                    name = Some(
+                        String::from_utf8(raw.to_vec())
+                            .map_err(|e| GluonError::Nbt(format!("palette name not utf8: {e}")))?,
+                    );
+                }
             }
             (b"Properties", 10) => loop {
                 let p_id = cur.read_u8()?;
@@ -770,7 +784,8 @@ fn decode_palette_entry(cur: &mut SliceCursor<'_>) -> Result<String> {
             _ => cur.skip_tag_payload(tag_id, 4)?,
         }
     }
-    let name = name.ok_or_else(|| GluonError::Nbt("palette entry without Name".into()))?;
+    let name = name
+        .ok_or_else(|| GluonError::Nbt(format!("palette entry without Name (props={props:?})")))?;
     let entry = if props.is_empty() {
         name
     } else {
@@ -799,8 +814,15 @@ fn decode_palette_container(cur: &mut SliceCursor<'_>) -> Result<DecodedContaine
                 if count < 0 {
                     return Err(GluonError::Nbt("negative palette length".into()));
                 }
-                if elem_id != 10 && count > 0 {
-                    return Err(GluonError::Nbt("palette elements must be compounds".into()));
+                if elem_id == 0 && count > 0 {
+                    return Err(GluonError::Nbt(
+                        "non-empty palette with TAG_End elements".into(),
+                    ));
+                }
+                if elem_id != 8 && elem_id != 10 && count > 0 {
+                    return Err(GluonError::Nbt(
+                        "palette elements must be strings or compounds".into(),
+                    ));
                 }
                 let count = count as usize;
                 if count > GLFS_MAX_PALETTE {
@@ -808,7 +830,21 @@ fn decode_palette_container(cur: &mut SliceCursor<'_>) -> Result<DecodedContaine
                 }
                 let mut entries = Vec::with_capacity(count);
                 for _ in 0..count {
-                    entries.push(decode_palette_entry(cur)?);
+                    // Vanilla 26.x writes palette entries as plain strings
+                    // (`"minecraft:bedrock"`, `"name[prop=val,...]"`); older
+                    // compound form (`{Name, Properties}`) is also accepted.
+                    let entry = if elem_id == 8 {
+                        let raw = cur.read_str_bytes()?;
+                        let s = String::from_utf8(raw.to_vec())
+                            .map_err(|e| GluonError::Nbt(format!("palette entry not utf8: {e}")))?;
+                        if s.len() > GLFS_MAX_ENTRY_BYTES {
+                            return Err(GluonError::Nbt("palette entry too large".into()));
+                        }
+                        s
+                    } else {
+                        decode_palette_entry(cur)?
+                    };
+                    entries.push(entry);
                 }
                 palette = Some(entries);
             }
@@ -911,7 +947,7 @@ pub fn extract_glfs_v2(nbt_bytes: &[u8]) -> Result<Vec<u8>> {
                 let mut section = DecodedSection {
                     y: 0,
                     block_states: None,
-                    biomes: None,
+                    biomes_payload: &[],
                     block_light: &[],
                     sky_light: &[],
                 };
@@ -927,7 +963,11 @@ pub fn extract_glfs_v2(nbt_bytes: &[u8]) -> Result<Vec<u8>> {
                             section.block_states = Some(decode_palette_container(&mut cur)?);
                         }
                         (b"biomes", 10) => {
-                            section.biomes = Some(decode_palette_container(&mut cur)?);
+                            // Keep the raw compound payload for the vanilla
+                            // registry-bound biome codec.
+                            let payload_start = cur.pos;
+                            cur.skip_tag_payload(10, 2)?;
+                            section.biomes_payload = &cur.data[payload_start..cur.pos];
                         }
                         (b"BlockLight", 7) => {
                             let len = cur.read_i32()?;
@@ -970,7 +1010,7 @@ pub fn extract_glfs_v2(nbt_bytes: &[u8]) -> Result<Vec<u8>> {
         if s.block_states.is_some() {
             flags |= 0x01;
         }
-        if s.biomes.is_some() {
+        if !s.biomes_payload.is_empty() {
             flags |= 0x02;
         }
         if !s.block_light.is_empty() {
@@ -984,8 +1024,9 @@ pub fn extract_glfs_v2(nbt_bytes: &[u8]) -> Result<Vec<u8>> {
         if let Some(c) = &s.block_states {
             write_glfs_container(&mut out, c);
         }
-        if let Some(c) = &s.biomes {
-            write_glfs_container(&mut out, c);
+        if flags & 0x02 != 0 {
+            out.extend_from_slice(&(s.biomes_payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.biomes_payload);
         }
         if flags & 0x04 != 0 {
             out.extend_from_slice(&(s.block_light.len() as u32).to_le_bytes());
@@ -1144,13 +1185,16 @@ mod tests {
         let long_bytes: [u8; 8] = out[pos..pos + 8].try_into().unwrap();
         assert_eq!(i64::from_le_bytes(long_bytes), 0x0102_0304_0506_0708);
         pos += 8;
-        // biomes container
-        assert_eq!(rd_u32(&mut pos), 1);
-        let b_len = rd_u16(&mut pos) as usize;
-        assert_eq!(&out[pos..pos + b_len], b"minecraft:plains");
-        pos += b_len;
-        assert_eq!(out[pos], 0); // no data
-        pos += 1;
+        // biomes: raw compound payload passed through for the vanilla codec.
+        let biome_payload_len = rd_u32(&mut pos) as usize;
+        let biome_payload = &out[pos..pos + biome_payload_len];
+        assert!(
+            biome_payload
+                .windows(b"minecraft:plains".len())
+                .any(|w| w == b"minecraft:plains"),
+            "biome payload must retain the biome id"
+        );
+        pos += biome_payload_len;
         // BlockLight
         assert_eq!(rd_u32(&mut pos), 2048);
         assert!(out[pos..pos + 2048].iter().all(|&b| b == 0x0F));
@@ -1165,5 +1209,61 @@ mod tests {
         };
         assert_eq!(rest_map.get("DataVersion"), Some(&NbtTag::Int(4325)));
         assert_eq!(rest_map.get("sections"), Some(&NbtTag::List(vec![])));
+    }
+
+    #[test]
+    fn extract_glfs_v2_string_palettes() {
+        // Real vanilla 26.x on-disk form: palette entries are plain strings.
+        let mut bs = BTreeMap::new();
+        bs.insert(
+            "palette".into(),
+            NbtTag::List(vec![
+                NbtTag::String("minecraft:bedrock".into()),
+                NbtTag::String("minecraft:oak_stairs[facing=north,half=bottom]".into()),
+            ]),
+        );
+        bs.insert("data".into(), NbtTag::LongArray(vec![42, -7]));
+        let mut biomes = BTreeMap::new();
+        biomes.insert(
+            "palette".into(),
+            NbtTag::List(vec![NbtTag::String("minecraft:taiga".into())]),
+        );
+        let mut sec = BTreeMap::new();
+        sec.insert("Y".into(), NbtTag::Byte(3));
+        sec.insert("block_states".into(), NbtTag::Compound(bs));
+        sec.insert("biomes".into(), NbtTag::Compound(biomes));
+        // (compound-entry form is covered by extract_glfs_v2_decodes_sections_and_rest)
+
+        // Second section: global-form palette entries ({"": "id"} compounds).
+        let mut global_entry = BTreeMap::new();
+        global_entry.insert("".into(), NbtTag::String("minecraft:dirt".into()));
+        let mut bs2 = BTreeMap::new();
+        bs2.insert("data".into(), NbtTag::LongArray(vec![7]));
+        bs2.insert(
+            "palette".into(),
+            NbtTag::List(vec![NbtTag::Compound(global_entry)]),
+        );
+        let mut sec2 = BTreeMap::new();
+        sec2.insert("Y".into(), NbtTag::Byte(4));
+        sec2.insert("block_states".into(), NbtTag::Compound(bs2));
+
+        let mut root = BTreeMap::new();
+        root.insert(
+            "sections".into(),
+            NbtTag::List(vec![NbtTag::Compound(sec), NbtTag::Compound(sec2)]),
+        );
+
+        let mut encoded = BytesMut::new();
+        encode_named_nbt("", &NbtTag::Compound(root), &mut encoded).unwrap();
+        let out = extract_glfs_v2(&encoded).unwrap();
+
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("minecraft:bedrock"), "missing bedrock entry");
+        assert!(
+            text.contains("minecraft:oak_stairs[facing=north,half=bottom]"),
+            "missing stairs entry"
+        );
+        assert!(text.contains("minecraft:taiga"), "missing biome entry");
+        assert!(text.contains("minecraft:dirt"), "missing global-form entry");
     }
 }
