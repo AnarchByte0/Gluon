@@ -46,9 +46,13 @@ def get_heap_used_mb(pid: int) -> float | None:
             stderr=subprocess.DEVNULL,
             timeout=10,
         )
-        m = re.search(r"total\s+\d+K,\s+used\s+(\d+)K", out)
+        m = re.search(r"garbage-first heap.*?used\s+(\d+)([KM])", out, re.IGNORECASE)
+        if not m:
+            m = re.search(r"\bused\s+(\d+)([KM])\b", out, re.IGNORECASE)
         if m:
-            return int(m.group(1)) / 1024.0
+            val = float(m.group(1))
+            unit = m.group(2).upper()
+            return val / 1024.0 if unit == "K" else val
     except Exception:
         pass
     return None

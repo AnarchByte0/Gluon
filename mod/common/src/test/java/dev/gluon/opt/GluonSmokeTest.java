@@ -6,6 +6,7 @@ import dev.gluon.opt.io.GluonZlibOutputStream;
 import dev.gluon.opt.nativeapi.GluonNative;
 import dev.gluon.opt.nativeapi.MemorySegmentDataInput;
 import dev.gluon.opt.section.GluonBitStorageDedup;
+import dev.gluon.opt.section.GluonLightDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 
 import java.io.ByteArrayInputStream;
@@ -37,8 +38,9 @@ public final class GluonSmokeTest {
         // 1. Mod compatibility auto-detection unit checks.
         testCompatDetector();
 
-        // 1b. Copy-on-Write BitStorage deduplication check.
+        // 1b. Copy-on-Write BitStorage & Light deduplication checks.
         testBitStorageCowDedup();
+        testLightCowDedup();
 
         // 2. Silent Java fallback when native library is missing.
         Path emptyDir = Files.createTempDirectory("gluon-fallback-test");
@@ -255,7 +257,36 @@ public final class GluonSmokeTest {
             throw new AssertionError("CoW BitStorage dedup check failed (hits=" + GluonBitStorageDedup.dedupHits() + ")");
         }
         GluonBitStorageDedup.clear();
+        if (GluonBitStorageDedup.dedupHits() != 0) {
+            throw new AssertionError("Expected GluonBitStorageDedup.clear() to reset hits");
+        }
         System.out.println("[ok] CoW BitStorage deduplication");
+    }
+
+    private static void testLightCowDedup() {
+        GluonLightDedup.clear();
+        byte[] a = new byte[2048];
+        for (int i = 0; i < a.length; i++) {
+            a[i] = (byte) (i & 0xFF);
+        }
+        byte[] b = a.clone();
+        byte[] c = a.clone();
+        c[100] ^= 0x0F;
+        byte[] ra = GluonLightDedup.intern(a);
+        byte[] rb = GluonLightDedup.intern(b);
+        byte[] rc = GluonLightDedup.intern(c);
+        if (ra != a || rb != a || rc == a || GluonLightDedup.dedupHits() != 1) {
+            throw new AssertionError("CoW Light dedup check failed (hits=" + GluonLightDedup.dedupHits() + ")");
+        }
+        GluonLightDedup.recordHomogenousCompacted();
+        if (GluonLightDedup.homogenousCompacted() != 1) {
+            throw new AssertionError("Expected homogenousCompacted == 1");
+        }
+        GluonLightDedup.clear();
+        if (GluonLightDedup.dedupHits() != 0 || GluonLightDedup.homogenousCompacted() != 0) {
+            throw new AssertionError("Expected GluonLightDedup.clear() to reset counters");
+        }
+        System.out.println("[ok] CoW Light deduplication + homogenous counter");
     }
 
     private static void testCompatDetector() {

@@ -2,6 +2,7 @@ package dev.gluon.opt.stats;
 
 import dev.gluon.opt.nativeapi.GluonNative;
 import dev.gluon.opt.section.GluonBitStorageDedup;
+import dev.gluon.opt.section.GluonLightDedup;
 
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
@@ -46,17 +47,20 @@ public final class GluonStats {
             String pressureLabel
     ) {
         String mode = nativeActive ? "NATIVE (Rust FFM)" : "JAVA FALLBACK (" + fallbackReason + ")";
-        long cowHits = GluonBitStorageDedup.dedupHits();
+        long cowHits = GluonBitStorageDedup.dedupHits() + GluonLightDedup.dedupHits();
+        long lightCompacted = GluonLightDedup.homogenousCompacted();
         String cowSuffix = cowHits > 0 ? " cow=" + cowHits : "";
+        String lightSuffix = lightCompacted > 0 ? " lightCompact=" + lightCompacted : "";
         return String.format(
                 Locale.ROOT,
-                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
+                "[Gluon] mode=%s | off-heap=%.2f MB (%d sections, cold=%d, ratio=%.2fx)%s%s | heap=%.0f%%(%s) | io=%d ops (avg=%.2f ms) | threads=cpu:%d io:%d | ciphers=%d | fallbacks=%d (init:%d anvil:%d sec:%d net:%d)",
                 mode,
                 snap.offHeapMb(),
                 snap.storedSections(),
                 snap.coldSections(),
                 snap.compressionRatio(),
                 cowSuffix,
+                lightSuffix,
                 heapRatio * 100.0,
                 pressureLabel,
                 snap.ioReadOps(),

@@ -2,6 +2,7 @@ package dev.gluon.opt.mixin;
 
 import dev.gluon.opt.GluonRuntime;
 import dev.gluon.opt.nativeapi.GluonNative;
+import dev.gluon.opt.section.GluonLightDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 import net.minecraft.world.level.chunk.DataLayer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -28,8 +29,13 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
     @Shadow
     protected byte[] data;
 
+    @Shadow
+    private int defaultValue;
+
     @Unique
     private volatile long gluonHandle = 0L;
+    @Unique
+    private volatile boolean gluonCowShared = false;
     @Unique
     private volatile long gluonLastAccessMs = System.currentTimeMillis();
 
@@ -37,6 +43,55 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
     private void gluon$registerOnConstruct(CallbackInfo ci) {
         if ((Object) this.getClass() == DataLayer.class && GluonRuntime.get().config().lightOffheapEnabled) {
             GluonRuntime.get().sweeper().register(this);
+        }
+    }
+
+    @Inject(method = "<init>([B)V", at = @At("RETURN"))
+    private void gluon$compactOrIntern(byte[] bytes, CallbackInfo ci) {
+        if ((Object) this.getClass() != DataLayer.class) {
+            return;
+        }
+        byte[] d = this.data;
+        if (d == null || d.length != DataLayer.SIZE) {
+            return;
+        }
+        byte first = d[0];
+        int lo = first & 0x0F;
+        if (lo == ((first & 0xFF) >>> 4)) {
+            boolean allSame = true;
+            for (int i = 1; i < DataLayer.SIZE; i++) {
+                if (d[i] != first) {
+                    allSame = false;
+                    break;
+                }
+            }
+            if (allSame) {
+                this.defaultValue = lo;
+                this.data = null;
+                this.gluonCowShared = false;
+                GluonLightDedup.recordHomogenousCompacted();
+                return;
+            }
+        }
+        if (GluonRuntime.get().config().cowDedupEnabled) {
+            this.data = GluonLightDedup.intern(d);
+            this.gluonCowShared = true;
+        }
+    }
+
+    @Unique
+    private void gluonEnsureMutable() {
+        if (!this.gluonCowShared) {
+            return;
+        }
+        synchronized (this) {
+            if (!this.gluonCowShared) {
+                return;
+            }
+            if (this.data != null) {
+                this.data = this.data.clone();
+            }
+            this.gluonCowShared = false;
         }
     }
 
@@ -73,6 +128,7 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
                     return;
                 }
                 this.data = raw;
+                this.gluonCowShared = false;
                 runtime.sweeper().untrackCompressed(handle);
                 api.freeSection(handle);
                 this.gluonHandle = 0L;
@@ -149,16 +205,25 @@ public abstract class DataLayerMixin implements GluonSectionSweeper.Compressible
     @Inject(method = "getData()[B", at = @At("HEAD"))
     private void gluon$onGetData(CallbackInfoReturnable<byte[]> cir) {
         gluonEnsureDecompressed();
+        gluonEnsureMutable();
     }
 
-    @Inject(method = "copy()Lnet/minecraft/world/level/chunk/DataLayer;", at = @At("HEAD"))
+    @Inject(method = "copy()Lnet/minecraft/world/level/chunk/DataLayer;", at = @At("HEAD"), cancellable = true)
     private void gluon$onCopy(CallbackInfoReturnable<DataLayer> cir) {
         gluonEnsureDecompressed();
+        if ((Object) this.getClass() == DataLayer.class
+                && this.gluonHandle == 0L
+                && this.data != null
+                && this.gluonCowShared
+                && GluonRuntime.get().config().cowDedupEnabled) {
+            cir.setReturnValue(new DataLayer(this.data));
+        }
     }
 
     @Inject(method = "fill(I)V", at = @At("HEAD"))
     private void gluon$onFill(int value, CallbackInfo ci) {
         this.gluonLastAccessMs = System.currentTimeMillis();
+        this.gluonCowShared = false;
         if (this.gluonHandle == 0L) {
             return;
         }

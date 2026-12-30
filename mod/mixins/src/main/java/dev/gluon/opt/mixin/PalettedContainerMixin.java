@@ -94,6 +94,22 @@ public abstract class PalettedContainerMixin implements GluonSectionSweeper.Comp
         }
     }
 
+    @Inject(
+            method = "<init>(Lnet/minecraft/world/level/chunk/Strategy;Lnet/minecraft/world/level/chunk/Configuration;Lnet/minecraft/util/BitStorage;Lnet/minecraft/world/level/chunk/Palette;)V",
+            at = @At("RETURN")
+    )
+    private void gluon$internOnUnpackConstruct(CallbackInfo ci) {
+        gluonTryInternStorage();
+    }
+
+    @Inject(
+            method = "<init>(Lnet/minecraft/world/level/chunk/PalettedContainer;)V",
+            at = @At("RETURN")
+    )
+    private void gluon$internOnCopyConstruct(CallbackInfo ci) {
+        gluonTryInternStorage();
+    }
+
     @Unique
     private void gluonEnsureDecompressed() {
         this.gluonLastAccessMs = System.currentTimeMillis();

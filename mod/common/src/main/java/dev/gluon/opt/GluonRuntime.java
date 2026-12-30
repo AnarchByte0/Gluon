@@ -5,6 +5,7 @@ import dev.gluon.opt.config.GluonConfig;
 import dev.gluon.opt.nativeapi.GluonNative;
 import dev.gluon.opt.nativeapi.NativeLibraryLoader;
 import dev.gluon.opt.section.GluonBitStorageDedup;
+import dev.gluon.opt.section.GluonLightDedup;
 import dev.gluon.opt.section.GluonSectionSweeper;
 import dev.gluon.opt.stats.GluonStats;
 
@@ -105,6 +106,7 @@ public final class GluonRuntime {
     public void onWorldUnload(long worldId) {
         sweeper.clear();
         GluonBitStorageDedup.clear();
+        GluonLightDedup.clear();
         GluonNative api = nativeApi;
         if (api != null) {
             api.clearWorld(worldId);
@@ -126,6 +128,7 @@ public final class GluonRuntime {
     public synchronized void shutdown() {
         sweeper.clear();
         GluonBitStorageDedup.clear();
+        GluonLightDedup.clear();
         GluonNative api = nativeApi;
         nativeApi = null;
         if (api != null) {
